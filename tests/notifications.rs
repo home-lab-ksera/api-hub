@@ -39,7 +39,7 @@ async fn isolated_pool() -> (sqlx::PgPool, sqlx::PgPool, String) {
 }
 
 /// 専用の空DBでのみ実行する。通常のunit testからは本番DBへ接続しない。
-/// 同時の登録と claim、lease 切れ、ファイル共有の本文、終了時の配送待ち。
+/// 同時の登録と claim、lease 切れ、キューのメトリクス。
 /// 状態ごとの結果は `delivery_outcomes.golden`、API の応答は `notification_api.golden` が確かめる。
 #[tokio::test]
 #[ignore = "requires isolated TEST_DATABASE_URL"]
@@ -112,63 +112,7 @@ async fn durable_notifications() {
         .await
         .unwrap();
     assert_eq!(status, "uncertain");
-    // ファイル通知の共有で Slack に送る本文。
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    let mut image_state = state.clone();
-    image_state.settings.s3_endpoint = Some(endpoint.clone());
-    image_state.settings.slack_api_base_url = endpoint.clone();
-    let server = tokio::spawn(async move {
-        let ticket = format!(r#"{{"ok":true,"upload_url":"{endpoint}/upload","file_id":"F1"}}"#);
-        for body in [
-            b"\xff\xd8\xffimage".to_vec(),
-            ticket.into_bytes(),
-            b"ok".to_vec(),
-            br#"{"ok":true,"files":[{"id":"F1"}]}"#.to_vec(),
-        ] {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let request = api_hub::testing::read_request(&mut socket).await.unwrap();
-            if request.uri == "/files.completeUploadExternal" {
-                assert_eq!(
-                    String::from_utf8(request.body.clone()).unwrap(),
-                    r#"{"channel_id":"C1","files":[{"id":"F1","title":"image.jpg"}],"initial_comment":"image caption"}"#
-                );
-            }
-            socket
-                .write_all(
-                    format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        body.len()
-                    )
-                    .as_bytes(),
-                )
-                .await
-                .unwrap();
-            socket.write_all(&body).await.unwrap();
-        }
-    });
-    let image = Notification {
-        producer: "test".into(),
-        event_id: "image".into(),
-        channel: "C1".into(),
-        text: "image caption".into(),
-        file: Some(notifications::NotificationFile {
-            bucket: "pdfs".into(),
-            key: format!("hitomi-notifications/{}.jpg", "a".repeat(64)),
-            name: "image.jpg".into(),
-            content_type: "image/jpeg".into(),
-        }),
-    };
-    let image = notifications::enqueue(&pool, &image).await.unwrap().0;
-    assert!(notifications::deliver_one(&image_state).await.unwrap());
-    server.await.unwrap();
-    let status: String = sqlx::query_scalar("SELECT state FROM notifications WHERE id=$1")
-        .bind(image)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(status, "sent");
-    shutdown_drains_one_delivery(&pool, &state).await;
+    queue_metrics_track_age_and_last_success(&pool, &state).await;
     pool.close().await;
     sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
         .execute(&admin)
@@ -176,10 +120,9 @@ async fn durable_notifications() {
         .unwrap();
 }
 
-/// Slackが応答を返す前に終了要求を送っても、DB確定を待ち、次の通知は取得しない。
-async fn shutdown_drains_one_delivery(pool: &sqlx::PgPool, state: &AppState) {
-    use std::time::Duration;
-    use tokio::sync::oneshot;
+/// キューのメトリクス: 滞留の年齢、結果不明の件数、最終成功時刻。
+/// 終了時の配送待ちは `integrated_api_delivers_and_drains_with_shared_three_connection_pool` が実プロセスで確かめる。
+async fn queue_metrics_track_age_and_last_success(pool: &sqlx::PgPool, state: &AppState) {
     sqlx::query("UPDATE notifications SET state='sent'")
         .execute(pool)
         .await
@@ -187,14 +130,10 @@ async fn shutdown_drains_one_delivery(pool: &sqlx::PgPool, state: &AppState) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut state = state.clone();
     state.settings.slack_api_base_url = format!("http://{}", listener.local_addr().unwrap());
-    let (received_tx, received_rx) = oneshot::channel();
-    let (release_tx, release_rx) = oneshot::channel();
     let server = tokio::spawn(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
         api_hub::testing::read_request(&mut socket).await.unwrap();
-        received_tx.send(()).unwrap();
-        release_rx.await.unwrap();
-        let body = r#"{"ok":true,"ts":"drained"}"#;
+        let body = r#"{"ok":true,"ts":"metrics"}"#;
         socket
             .write_all(
                 format!(
@@ -207,12 +146,12 @@ async fn shutdown_drains_one_delivery(pool: &sqlx::PgPool, state: &AppState) {
             .unwrap();
     });
     let mut ids = Vec::new();
-    for event in ["shutdown-first", "shutdown-second"] {
+    for event in ["metrics-first", "metrics-second"] {
         let item = Notification {
             producer: "test".into(),
             event_id: event.into(),
             channel: "C1".into(),
-            text: "drain".into(),
+            text: "metrics".into(),
             file: None,
         };
         ids.push(notifications::enqueue(pool, &item).await.unwrap().0);
@@ -233,40 +172,8 @@ async fn shutdown_drains_one_delivery(pool: &sqlx::PgPool, state: &AppState) {
         .parse()
         .unwrap();
     assert!(age >= 3600.0);
-    let (stop_tx, stop_rx) = oneshot::channel();
-    let mut worker = tokio::spawn(notifications::worker(state.clone(), async {
-        let _ = stop_rx.await;
-    }));
-    tokio::time::timeout(Duration::from_secs(5), received_rx)
-        .await
-        .unwrap()
-        .unwrap();
-    stop_tx.send(()).unwrap();
-    assert!(
-        tokio::time::timeout(Duration::from_millis(50), &mut worker)
-            .await
-            .is_err()
-    );
-    release_tx.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(5), worker)
-        .await
-        .unwrap()
-        .unwrap();
+    assert!(notifications::deliver_one(&state).await.unwrap());
     server.await.unwrap();
-    let rows: Vec<String> =
-        sqlx::query_scalar("SELECT state FROM notifications WHERE id=ANY($1) ORDER BY id")
-            .bind(&ids)
-            .fetch_all(pool)
-            .await
-            .unwrap();
-    assert_eq!(rows, ["sent", "pending"]);
-    notifications::worker(state.clone(), std::future::ready(())).await;
-    let pending: String = sqlx::query_scalar("SELECT state FROM notifications WHERE id=$1")
-        .bind(ids[1])
-        .fetch_one(pool)
-        .await
-        .unwrap();
-    assert_eq!(pending, "pending");
     sqlx::query("UPDATE notifications SET state='uncertain' WHERE id=$1")
         .bind(ids[1])
         .execute(pool)
@@ -617,12 +524,19 @@ async fn notification_api_matches_golden() {
 }
 
 /// 経路ごとの固定応答を返す上流。S3 と Slack の両方を兼ねる。
+/// `files.completeUploadExternal` に届いた本文は、共有の内容として記録する。
 async fn routed_upstream(
     routes: Vec<(&'static str, u16, &'static str, Vec<u8>)>,
-) -> (String, tokio::task::JoinHandle<()>) {
+) -> (
+    String,
+    tokio::task::JoinHandle<()>,
+    std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let base = endpoint.clone();
+    let shares = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorded = shares.clone();
     let task = tokio::spawn(async move {
         loop {
             let Ok((mut socket, _)) = listener.accept().await else {
@@ -630,11 +544,18 @@ async fn routed_upstream(
             };
             let routes = routes.clone();
             let base = base.clone();
+            let recorded = recorded.clone();
             tokio::spawn(async move {
                 let Some(request) = api_hub::testing::read_request(&mut socket).await else {
                     return;
                 };
                 let path = request.uri.split('?').next().unwrap().to_string();
+                if path == "/files.completeUploadExternal" {
+                    recorded
+                        .lock()
+                        .unwrap()
+                        .push(String::from_utf8_lossy(&request.body).into_owned());
+                }
                 let (status, headers, body) = routes
                     .iter()
                     .find(|(prefix, ..)| path.starts_with(prefix))
@@ -659,7 +580,7 @@ async fn routed_upstream(
             });
         }
     });
-    (endpoint, task)
+    (endpoint, task, shares)
 }
 
 /// 配送の結果として DB に残る内容を固定する。
@@ -802,7 +723,7 @@ async fn delivery_outcomes_match_golden() {
     ];
     let mut out = String::new();
     for (index, (label, with_file, attempts, routes)) in scenarios.into_iter().enumerate() {
-        let (endpoint, server) = routed_upstream(routes).await;
+        let (endpoint, server, shares) = routed_upstream(routes).await;
         let state = AppState {
             database: Some(pool.clone()),
             client: api_hub::http_client::new(),
@@ -847,6 +768,9 @@ async fn delivery_outcomes_match_golden() {
             row.get::<bool, _>("released"),
         )
         .unwrap();
+        for body in shares.lock().unwrap().iter() {
+            writeln!(out, "  share body={body}").unwrap();
+        }
     }
     pool.close().await;
     sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))

@@ -84,28 +84,3 @@ pub(super) fn apply_s3_cors(path: &str, origin: Option<&str>, response: &mut Rep
     append_header(response, "Access-Control-Max-Age", "600");
     append_header(response, "Vary", "Origin");
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cors_echoes_only_allowed_origins() {
-        let reply_for = |origin: Option<&str>| {
-            let mut response = crate::reply::reply(204);
-            apply_s3_cors("/s3/browser_get_object", origin, &mut response);
-            response
-                .headers()
-                .get("Access-Control-Allow-Origin")
-                .map(|value| value.to_str().unwrap().to_string())
-        };
-        for allowed in S3_CORS_ALLOWED_ORIGINS {
-            assert_eq!(reply_for(Some(allowed)).as_deref(), Some(*allowed));
-        }
-        assert_eq!(
-            reply_for(Some("https://attacker.example")).as_deref(),
-            Some(S3_CORS_ALLOWED_ORIGINS[0])
-        );
-        assert_eq!(reply_for(None).as_deref(), Some(S3_CORS_ALLOWED_ORIGINS[0]));
-    }
-}

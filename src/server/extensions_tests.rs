@@ -542,9 +542,17 @@ async fn http_interface_matches_golden() {
     ];
     // ブラウザーからの要求の制限と Content-Type の確認は POST だけに効くので、
     // ヘッダーの組み合わせは POST にだけ掛ける。
+    // 経路が受けるのは GET・POST・OPTIONS だけ。ほかのメソッドは経路によらず同じ扱いなので、
+    // S3 以外・S3・存在しない経路の代表にだけ送る。
+    let other_methods = ["/health", "/s3/head_object", "/missing"];
     let mut requests = Vec::new();
     for path in paths {
-        for method in ["GET", "POST", "PUT", "DELETE", "OPTIONS", "HEAD"] {
+        let methods: &[&str] = if other_methods.contains(&path) {
+            &["GET", "POST", "PUT", "DELETE", "OPTIONS", "HEAD"]
+        } else {
+            &["GET", "POST", "OPTIONS"]
+        };
+        for &method in methods {
             let variants = if method == "POST" {
                 &variants[..]
             } else {
