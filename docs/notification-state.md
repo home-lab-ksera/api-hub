@@ -18,7 +18,7 @@ HTTP API と 1 本の配送 task が同じプロセスで動き、上限 3 接�
 | pending / retry | 送信待ち |
 | sending | 送信中（lease を保持） |
 | sent | Slack が受け付けた |
-| failed | 再試行しても送れなかった |
+| failed | 送れなかった（Slack が拒否した、または 429 の再試行が 8 回に達した） |
 | uncertain | 送れたかどうか分からない |
 
 - 429 は `Retry-After` に従います。画像の準備（共有前）は再試行できます。
