@@ -167,7 +167,7 @@ api-hub に利用者認証はありません。Web ページからの不正な�
 - 本番の Gateway（`api-hub.internal.qroksera.com`）に通しているのは、viewer が使う読み取りの経路だけです。
   更新・削除・Slack・通知は、クラスタ内の `api-hub.sandbox.svc:3000` から呼びます
   （[アクセス経路](https://github.com/home-lab-ksera/home-lab-k8s/blob/main/docs/access.md#url)）。
-  ブラウザーから使う経路を足すときは、`src/server.rs` の `is_browser_path` と Gateway の HTTPRoute の両方を直します。
+  ブラウザーから使う経路を足すときは、`src/server/routes.rs` の経路表（`.browser()`）と Gateway の HTTPRoute の両方を直します。
 
 ## エラー
 
