@@ -96,7 +96,7 @@ JSON を受け取る `POST` は `Content-Type: application/json` が必須です
 
 ### S3: ブラウザー向け
 
-- `POST /s3/browser_get_object`: `pdfs/hitomi` の PDF・プレビュー、`pdfs/videos` の MP4、録画バケットの MP4 に限って、900 秒の GET URL を発行します。
+- `POST /s3/browser_get_object`: `pdfs` と `pdfs-saved`（dashboard で保存したもの）の `hitomi/` の PDF・プレビューと `videos/` の MP4、録画バケットの MP4 に限って、900 秒の GET URL を発行します。
   URL は `RUSTFS_S3_BROWSER_ENDPOINT` を向きます。
 - `GET /s3/browser_open`: 同じ対象について、新しく署名した GET URL へリダイレクトします。
 
