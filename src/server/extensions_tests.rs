@@ -58,6 +58,8 @@ async fn browser_signing_is_scoped_and_uses_external_host() {
         ("pdfs", "hitomi/20261024/001.pdf"),
         ("pdfs", "hitomi/20261024/001_prev.jpg"),
         ("pdfs", "videos/20261024/source/001.mp4"),
+        ("pdfs-saved", "hitomi/20261024/001.pdf"),
+        ("pdfs-saved", "videos/20261024/source/001.mp4"),
         (
             "home-camera-recordings",
             "camera/2026/10/30/1793314800-session.mp4",
@@ -102,6 +104,7 @@ async fn browser_signing_is_scoped_and_uses_external_host() {
         ("pdfs", "backup/test.pdf"),
         ("pdfs", "hitomi/../private.pdf"),
         ("pdfs", "videos/a.txt"),
+        ("pdfs-saved", "backup/test.pdf"),
     ] {
         let body = nojson::object(|f| {
             f.member("bucket", bucket)?;

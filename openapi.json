@@ -1139,7 +1139,7 @@
       "post": {
         "operationId": "browserGetObject",
         "summary": "Issue a 15-minute GET URL for internal viewer media",
-        "description": "Only pdfs/hitomi/*.pdf, *_prev.jpg and pdfs/videos/*.mp4. Uses RUSTFS_S3_BROWSER_ENDPOINT. URL is a bearer capability; response is no-store. Existing internal-network access restriction still applies. No per-user authentication is provided.",
+        "description": "Only hitomi/*.pdf, hitomi/*_prev.jpg and videos/*.mp4 in pdfs or pdfs-saved, and camera recordings. Uses RUSTFS_S3_BROWSER_ENDPOINT. URL is a bearer capability; response is no-store. Existing internal-network access restriction still applies. No per-user authentication is provided.",
         "requestBody": {
           "required": true,
           "content": {

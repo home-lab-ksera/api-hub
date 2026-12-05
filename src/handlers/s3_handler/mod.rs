@@ -108,7 +108,8 @@ pub fn browser_presign(
     body: &[u8],
 ) -> Result<Option<shiguredo_s3::api::PresignedRequest>, ApiError> {
     let payload = parse_body(body, get_object_input)?;
-    let allowed = ((payload.bucket == "pdfs"
+    // pdfs-saved は dashboard で「保存」した PDF・動画の移動先（キーは pdfs と同じ形）。
+    let allowed = ((matches!(payload.bucket.as_str(), "pdfs" | "pdfs-saved")
         && ((payload.key.starts_with("hitomi/")
             && (payload.key.ends_with(".pdf") || payload.key.ends_with("_prev.jpg")))
             || (payload.key.starts_with("videos/") && payload.key.ends_with(".mp4"))))
