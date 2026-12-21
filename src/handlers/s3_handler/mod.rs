@@ -109,14 +109,17 @@ pub fn browser_presign(
 ) -> Result<Option<shiguredo_s3::api::PresignedRequest>, ApiError> {
     let payload = parse_body(body, get_object_input)?;
     // pdfs-saved は dashboard で「保存」した PDF・動画の移動先（キーは pdfs と同じ形）と、
-    // dashboard からアップロードした PDF（uploads/）の置き場。
-    let pdf_or_preview = payload.key.ends_with(".pdf") || payload.key.ends_with("_prev.jpg");
+    // dashboard からアップロードした PDF・動画（uploads/）の置き場。
+    let upload_or_preview = payload.key.ends_with(".pdf")
+        || payload.key.ends_with("_prev.jpg")
+        || payload.key.ends_with(".mp4");
     let allowed = ((matches!(payload.bucket.as_str(), "pdfs" | "pdfs-saved")
-        && ((payload.key.starts_with("hitomi/") && pdf_or_preview)
+        && ((payload.key.starts_with("hitomi/")
+            && (payload.key.ends_with(".pdf") || payload.key.ends_with("_prev.jpg")))
             || (payload.key.starts_with("videos/") && payload.key.ends_with(".mp4"))))
         || (payload.bucket == "pdfs-saved"
             && payload.key.starts_with("uploads/")
-            && pdf_or_preview)
+            && upload_or_preview)
         || (payload.bucket == "home-camera-recordings" && is_camera_recording_key(&payload.key)))
         && !payload
             .key
