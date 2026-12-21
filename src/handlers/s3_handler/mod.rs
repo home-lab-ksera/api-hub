@@ -116,10 +116,9 @@ pub fn browser_presign(
     let allowed = ((matches!(payload.bucket.as_str(), "pdfs" | "pdfs-saved")
         && ((payload.key.starts_with("hitomi/")
             && (payload.key.ends_with(".pdf") || payload.key.ends_with("_prev.jpg")))
-            || (payload.key.starts_with("videos/") && payload.key.ends_with(".mp4"))))
-        || (payload.bucket == "pdfs-saved"
-            && payload.key.starts_with("uploads/")
-            && upload_or_preview)
+            || (payload.key.starts_with("videos/") && payload.key.ends_with(".mp4"))
+            // アップロードしたものは保存を解除すると pdfs の uploads/ に戻る。
+            || (payload.key.starts_with("uploads/") && upload_or_preview)))
         || (payload.bucket == "home-camera-recordings" && is_camera_recording_key(&payload.key)))
         && !payload
             .key
