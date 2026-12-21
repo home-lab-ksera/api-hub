@@ -18,22 +18,36 @@ pub(super) async fn handle_http(
 ) -> axum::response::Response {
     let (parts, body) = request.into_parts();
     let context = RequestContext::new(&parts);
+    if context.is_health_check() {
+        // 外形監視のヘルスチェックはアクセスログを出さない。span も作らないので閉じのログも出ない。
+        return serve(&state, &parts, body, &context).await;
+    }
     let span = context.span(&parts);
     async move {
         context.log_incoming();
-        let start = std::time::Instant::now();
-        let (mut head, stream) = dispatch(&state, &parts, body)
-            .await
-            .unwrap_or_else(|error| (error.into_response(), None));
-        finish_response(&mut head, stream.is_some(), &context);
-        context.log_completed(head.status_code(), start.elapsed());
-        match stream {
-            Some(stream) => head.map(|_| stream),
-            None => head.map(AxumBody::from),
-        }
+        serve(&state, &parts, body, &context).await
     }
     .instrument(span)
     .await
+}
+
+/// 応答まで処理し、後処理とアクセスログを行う。
+async fn serve(
+    state: &AppState,
+    parts: &Parts,
+    body: AxumBody,
+    context: &RequestContext,
+) -> axum::response::Response {
+    let start = std::time::Instant::now();
+    let (mut head, stream) = dispatch(state, parts, body)
+        .await
+        .unwrap_or_else(|error| (error.into_response(), None));
+    finish_response(&mut head, stream.is_some(), context);
+    context.log_completed(head.status_code(), start.elapsed());
+    match stream {
+        Some(stream) => head.map(|_| stream),
+        None => head.map(AxumBody::from),
+    }
 }
 
 /// 要求の検証・本文の読み込み・handler の呼び出しまで。応答の後処理は呼び出し側で1回だけ行う。
@@ -136,6 +150,11 @@ struct RequestContext {
 }
 
 impl RequestContext {
+    /// 外形監視のヘルスチェック。ログが埋まるのでアクセスログを出さない。
+    fn is_health_check(&self) -> bool {
+        self.path == "/health" && (self.method == "GET" || self.method == "HEAD")
+    }
+
     fn new(parts: &Parts) -> Self {
         let header = |name: &str| request_header(&parts.headers, name).map(ToString::to_string);
         Self {
@@ -169,6 +188,9 @@ impl RequestContext {
     }
 
     fn log_incoming(&self) {
+        if self.is_health_check() {
+            return;
+        }
         info!(
             target: "http::request",
             request_id = %self.request_id,
@@ -183,6 +205,9 @@ impl RequestContext {
 
     /// 本文を流す応答では、応答ヘッダーを返すまでの時間になる。
     fn log_completed(&self, status: u16, latency: std::time::Duration) {
+        if self.is_health_check() {
+            return;
+        }
         let latency_ms = latency.as_millis() as u64;
         let span = tracing::Span::current();
         span.record("status", status);
@@ -292,4 +317,29 @@ pub(super) async fn process_request(
         }
     }
     converted.body(response.body().to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RequestContext;
+    use axum::http::Request;
+
+    fn is_health_check(method: &str, uri: &str) -> bool {
+        let (parts, ()) = Request::builder()
+            .method(method)
+            .uri(uri)
+            .body(())
+            .unwrap()
+            .into_parts();
+        RequestContext::new(&parts).is_health_check()
+    }
+
+    #[test]
+    fn health_check_access_log_is_suppressed() {
+        assert!(is_health_check("GET", "/health"));
+        assert!(is_health_check("HEAD", "/health"));
+        assert!(!is_health_check("POST", "/health"));
+        assert!(!is_health_check("GET", "/healthz"));
+        assert!(!is_health_check("GET", "/openapi.json"));
+    }
 }
