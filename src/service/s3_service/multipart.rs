@@ -18,7 +18,7 @@ pub async fn create_multipart_upload(
 
     let output = send(
         http_client,
-        req.build_request(),
+        req.build_request(SystemTime::now()),
         shiguredo_s3::api::CreateMultipartUploadFluentBuilder::parse_response,
     )
     .await?;
@@ -40,7 +40,7 @@ pub async fn upload_part(
             .upload_id(input.upload_id)
             .part_number(input.part_number)
             .body(input.body)
-            .build_request(),
+            .build_request(SystemTime::now()),
         shiguredo_s3::api::UploadPartFluentBuilder::parse_response,
     )
     .await?;
@@ -62,6 +62,11 @@ pub async fn complete_multipart_upload(
                 .map(|part| CompletedPart {
                     part_number: Some(part.part_number),
                     e_tag: Some(part.e_tag),
+                    checksum_crc32: None,
+                    checksum_crc32_c: None,
+                    checksum_crc64_nvme: None,
+                    checksum_sha1: None,
+                    checksum_sha256: None,
                 })
                 .collect(),
         ),
@@ -74,7 +79,7 @@ pub async fn complete_multipart_upload(
             .key(input.key)
             .upload_id(input.upload_id)
             .multipart_upload(multipart_upload)
-            .build_request(),
+            .build_request(SystemTime::now()),
         shiguredo_s3::api::CompleteMultipartUploadFluentBuilder::parse_response,
     )
     .await?;
@@ -94,7 +99,7 @@ pub async fn abort_multipart_upload(
             .bucket(input.bucket)
             .key(input.key)
             .upload_id(input.upload_id)
-            .build_request(),
+            .build_request(SystemTime::now()),
         shiguredo_s3::api::AbortMultipartUploadFluentBuilder::parse_response,
     )
     .await?;
@@ -122,7 +127,7 @@ pub async fn list_parts(
 
     let output = send(
         http_client,
-        req.build_request(),
+        req.build_request(SystemTime::now()),
         shiguredo_s3::api::ListPartsFluentBuilder::parse_response,
     )
     .await?;
@@ -154,7 +159,7 @@ pub async fn list_multipart_uploads(
 
     let output = send(
         http_client,
-        req.build_request(),
+        req.build_request(SystemTime::now()),
         shiguredo_s3::api::ListMultipartUploadsFluentBuilder::parse_response,
     )
     .await?;

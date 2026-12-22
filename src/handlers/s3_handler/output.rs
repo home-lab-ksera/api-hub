@@ -6,6 +6,8 @@ use base64::{Engine, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use nojson::DisplayJson;
 use std::fmt::Display;
 
+use crate::service::s3_service::{format_imf_fixdate_opt, format_iso8601_opt};
+
 pub(super) fn put_object(
     output: &shiguredo_s3::types::PutObjectOutput,
 ) -> impl DisplayJson + Display + '_ {
@@ -26,7 +28,10 @@ pub(super) fn get_object(
             f.member("content_type", &output.content_type)?;
             f.member("content_length", output.content_length)?;
             f.member("e_tag", &output.e_tag)?;
-            f.member("last_modified", &output.last_modified)?;
+            f.member(
+                "last_modified",
+                format_imf_fixdate_opt(output.last_modified),
+            )?;
             f.member("version_id", &output.version_id)?;
             f.member("metadata", &output.metadata)
         })
@@ -107,10 +112,13 @@ pub(super) fn list_objects_v2(
                     for obj in &contents {
                         f.element(nojson::object(|f| {
                             f.member("key", &obj.key)?;
-                            f.member("last_modified", &obj.last_modified)?;
+                            f.member("last_modified", format_iso8601_opt(obj.last_modified))?;
                             f.member("e_tag", &obj.e_tag)?;
                             f.member("size", obj.size)?;
-                            f.member("storage_class", &obj.storage_class)
+                            f.member(
+                                "storage_class",
+                                obj.storage_class.as_ref().map(|s| s.as_str().to_string()),
+                            )
                         }))?;
                     }
                     Ok(())
@@ -132,10 +140,15 @@ pub(super) fn list_objects_v2(
 pub(super) fn copy_object(
     output: &shiguredo_s3::types::CopyObjectOutput,
 ) -> impl DisplayJson + Display + '_ {
+    let result = output.copy_object_result.as_ref();
+    let e_tag = result.and_then(|result| result.e_tag.clone());
+    let last_modified = result
+        .and_then(|result| result.last_modified)
+        .map(|time| format_iso8601_opt(Some(time)).unwrap_or_default());
     nojson::json(move |f| {
         f.object(|f| {
-            f.member("e_tag", &output.e_tag)?;
-            f.member("last_modified", &output.last_modified)?;
+            f.member("e_tag", &e_tag)?;
+            f.member("last_modified", &last_modified)?;
             f.member("version_id", &output.version_id)?;
             f.member("copy_source_version_id", &output.copy_source_version_id)
         })
@@ -200,7 +213,7 @@ pub(super) fn list_buckets(
                     for bucket in &output.buckets {
                         f.element(nojson::object(|f| {
                             f.member("name", &bucket.name)?;
-                            f.member("creation_date", &bucket.creation_date)?;
+                            f.member("creation_date", format_iso8601_opt(bucket.creation_date))?;
                             f.member("bucket_region", &bucket.bucket_region)?;
                             f.member("bucket_arn", &bucket.bucket_arn)
                         }))?;
@@ -269,14 +282,20 @@ pub(super) fn list_parts(
             f.member("next_part_number_marker", output.next_part_number_marker)?;
             f.member("max_parts", output.max_parts)?;
             f.member("is_truncated", output.is_truncated)?;
-            f.member("storage_class", &output.storage_class)?;
+            f.member(
+                "storage_class",
+                output
+                    .storage_class
+                    .as_ref()
+                    .map(|s| s.as_str().to_string()),
+            )?;
             f.member(
                 "parts",
                 nojson::array(|f| {
                     for part in &parts {
                         f.element(nojson::object(|f| {
                             f.member("part_number", part.part_number)?;
-                            f.member("last_modified", &part.last_modified)?;
+                            f.member("last_modified", format_iso8601_opt(part.last_modified))?;
                             f.member("e_tag", &part.e_tag)?;
                             f.member("size", part.size)
                         }))?;
@@ -311,8 +330,14 @@ pub(super) fn list_multipart_uploads(
                         f.element(nojson::object(|f| {
                             f.member("upload_id", &upload.upload_id)?;
                             f.member("key", &upload.key)?;
-                            f.member("initiated", &upload.initiated)?;
-                            f.member("storage_class", &upload.storage_class)
+                            f.member("initiated", format_iso8601_opt(upload.initiated))?;
+                            f.member(
+                                "storage_class",
+                                upload
+                                    .storage_class
+                                    .as_ref()
+                                    .map(|s| s.as_str().to_string()),
+                            )
                         }))?;
                     }
                     Ok(())
@@ -339,7 +364,10 @@ pub(super) fn head_object(
             f.member("content_type", &output.content_type)?;
             f.member("content_length", output.content_length)?;
             f.member("e_tag", &output.e_tag)?;
-            f.member("last_modified", &output.last_modified)?;
+            f.member(
+                "last_modified",
+                format_imf_fixdate_opt(output.last_modified),
+            )?;
             f.member("version_id", &output.version_id)?;
             f.member("metadata", &output.metadata)
         })

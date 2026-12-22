@@ -1,4 +1,4 @@
-FROM rust:1.99.1-alpine3.22 AS builder
+FROM rust:1.100.0-alpine3.22 AS builder
 
 WORKDIR /src
 

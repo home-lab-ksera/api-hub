@@ -1,7 +1,9 @@
+use std::time::SystemTime;
+
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use shiguredo_s3::{
-    Credential, S3Client, S3Config, S3Request, S3Response,
-    types::{CompletedMultipartUpload, CompletedPart, HttpDate, ObjectIdentifier},
+    Client, RequestBody, S3Request, S3Response,
+    types::{CompletedMultipartUpload, CompletedPart, ObjectIdentifier},
 };
 
 use crate::{config::settings::Settings, errors::api_error::ApiError, http_client::HttpClient};
@@ -11,11 +13,13 @@ mod client;
 mod inputs;
 mod multipart;
 mod streaming;
+mod time;
 pub use buckets::*;
 pub use client::*;
 pub use inputs::*;
 pub use multipart::*;
 pub(crate) use streaming::*;
+pub(crate) use time::{format_imf_fixdate_opt, format_iso8601_opt, parse_imf_fixdate};
 
 pub async fn put_object(
     http_client: &HttpClient,
@@ -34,7 +38,7 @@ pub async fn put_object(
 
     let output = send(
         http_client,
-        req.build_request(),
+        req.build_request(SystemTime::now()),
         shiguredo_s3::api::PutObjectFluentBuilder::parse_response,
     )
     .await?;
@@ -53,7 +57,7 @@ pub async fn get_object(
         s3.get_object()
             .bucket(input.bucket)
             .key(input.key)
-            .build_request(),
+            .build_request(SystemTime::now()),
         shiguredo_s3::api::GetObjectFluentBuilder::parse_response,
     )
     .await?;
@@ -78,25 +82,25 @@ pub async fn get_object_proxy_stream(
         request_builder = request_builder.if_none_match(if_none_match);
     }
     if let Some(if_modified_since) = input.if_modified_since {
-        request_builder =
-            request_builder.if_modified_since(HttpDate::from_imf_fixdate(if_modified_since));
+        request_builder = request_builder.if_modified_since(parse_imf_fixdate(&if_modified_since)?);
     }
     if let Some(if_unmodified_since) = input.if_unmodified_since {
         request_builder =
-            request_builder.if_unmodified_since(HttpDate::from_imf_fixdate(if_unmodified_since));
+            request_builder.if_unmodified_since(parse_imf_fixdate(&if_unmodified_since)?);
     }
 
     let request = request_builder
-        .build_request()
+        .build_request(SystemTime::now())
         .map_err(map_s3_input_error_to_api_error)?;
 
     let url = build_s3_url(&request)?;
+    let body = request_body_bytes(request.body)?;
     crate::http_client::request(
         http_client,
         request.method,
         url,
         request.headers,
-        request.body,
+        body,
         true,
     )
     .send()
@@ -114,7 +118,7 @@ pub async fn head_object(
         .head_object()
         .bucket(input.bucket)
         .key(input.key)
-        .build_request()
+        .build_request(SystemTime::now())
         .map_err(map_s3_input_error_to_api_error)?;
     let response = execute_s3(http_client, request).await?;
     if response.status_code == 404 {
@@ -137,7 +141,7 @@ pub async fn delete_object(
         s3.delete_object()
             .bucket(input.bucket)
             .key(input.key)
-            .build_request(),
+            .build_request(SystemTime::now()),
         shiguredo_s3::api::DeleteObjectFluentBuilder::parse_response,
     )
     .await?;
@@ -151,17 +155,28 @@ pub async fn delete_objects(
     input: DeleteObjectsInput,
 ) -> Result<shiguredo_s3::types::DeleteObjectsOutput, ApiError> {
     let s3 = create_s3_client(settings)?;
-    let mut req = s3.delete_objects().bucket(input.bucket).quiet(input.quiet);
-    for object in input.objects {
-        req = req.object(ObjectIdentifier {
+    let objects = input
+        .objects
+        .into_iter()
+        .map(|object| ObjectIdentifier {
             key: object.key,
             version_id: object.version_id,
+            e_tag: None,
+            last_modified_time: None,
+            size: None,
+        })
+        .collect();
+    let req = s3
+        .delete_objects()
+        .bucket(input.bucket)
+        .delete(shiguredo_s3::types::Delete {
+            objects,
+            quiet: Some(input.quiet),
         });
-    }
 
     let output = send(
         http_client,
-        req.build_request(),
+        req.build_request(SystemTime::now()),
         shiguredo_s3::api::DeleteObjectsFluentBuilder::parse_response,
     )
     .await?;
@@ -193,7 +208,7 @@ pub async fn list_objects_v2(
 
     let output = send(
         http_client,
-        req.build_request(),
+        req.build_request(SystemTime::now()),
         shiguredo_s3::api::ListObjectsV2FluentBuilder::parse_response,
     )
     .await?;
@@ -210,7 +225,7 @@ pub fn presigned_get(
         .get_object()
         .bucket(input.bucket)
         .key(input.key)
-        .presigned(input.expires_in_secs)
+        .presigned(input.expires_in_secs, SystemTime::now())
         .map_err(map_s3_input_error_to_api_error)?;
 
     Ok(output)
@@ -225,7 +240,7 @@ pub fn presigned_put(
         .put_object()
         .bucket(input.bucket)
         .key(input.key)
-        .presigned(input.expires_in_secs)
+        .presigned(input.expires_in_secs, SystemTime::now())
         .map_err(map_s3_input_error_to_api_error)?;
 
     Ok(output)
@@ -256,7 +271,7 @@ pub async fn copy_object(
             .bucket(input.bucket)
             .key(input.key)
             .copy_source(source)
-            .build_request(),
+            .build_request(SystemTime::now()),
         shiguredo_s3::api::CopyObjectFluentBuilder::parse_response,
     )
     .await?;
@@ -275,7 +290,7 @@ pub async fn get_object_tagging(
     }
     let output = send(
         http,
-        builder.build_request(),
+        builder.build_request(SystemTime::now()),
         shiguredo_s3::api::GetObjectTaggingFluentBuilder::parse_response,
     )
     .await?;
@@ -296,7 +311,7 @@ pub async fn put_object_tagging(
     builder = builder.tagging(shiguredo_s3::types::Tagging { tag_set: tags });
     let output = send(
         http,
-        builder.build_request(),
+        builder.build_request(SystemTime::now()),
         shiguredo_s3::api::PutObjectTaggingFluentBuilder::parse_response,
     )
     .await?;
@@ -318,7 +333,7 @@ pub async fn delete_object_tagging(
     }
     let output = send(
         http,
-        builder.build_request(),
+        builder.build_request(SystemTime::now()),
         shiguredo_s3::api::DeleteObjectTaggingFluentBuilder::parse_response,
     )
     .await?;

@@ -4,7 +4,7 @@ use super::*;
 
 /// A bounded-memory upload; callers submit parts sequentially and abort on errors.
 pub(crate) struct StreamingUpload {
-    pub(super) s3: S3Client,
+    pub(super) s3: Client,
     pub(super) bucket: String,
     pub(super) key: String,
     pub(super) upload_id: String,
@@ -26,7 +26,7 @@ impl StreamingUpload {
                 .bucket(&bucket)
                 .key(&key)
                 .content_type(content_type)
-                .build_request(),
+                .build_request(SystemTime::now()),
             shiguredo_s3::api::CreateMultipartUploadFluentBuilder::parse_response,
         )
         .await?;
@@ -56,7 +56,7 @@ impl StreamingUpload {
                 .upload_id(&self.upload_id)
                 .part_number(part_number)
                 .body(body)
-                .build_request(),
+                .build_request(SystemTime::now()),
             shiguredo_s3::api::UploadPartFluentBuilder::parse_response,
         )
         .await?;
@@ -66,6 +66,11 @@ impl StreamingUpload {
         self.parts.push(CompletedPart {
             part_number: Some(part_number),
             e_tag: Some(e_tag),
+            checksum_crc32: None,
+            checksum_crc32_c: None,
+            checksum_crc64_nvme: None,
+            checksum_sha1: None,
+            checksum_sha256: None,
         });
         Ok(())
     }
@@ -84,7 +89,7 @@ impl StreamingUpload {
                 .multipart_upload(CompletedMultipartUpload {
                     parts: Some(self.parts.clone()),
                 })
-                .build_request(),
+                .build_request(SystemTime::now()),
             shiguredo_s3::api::CompleteMultipartUploadFluentBuilder::parse_response,
         )
         .await?;
@@ -99,7 +104,7 @@ impl StreamingUpload {
                 .bucket(&self.bucket)
                 .key(&self.key)
                 .upload_id(&self.upload_id)
-                .build_request(),
+                .build_request(SystemTime::now()),
             shiguredo_s3::api::AbortMultipartUploadFluentBuilder::parse_response,
         )
         .await?;
