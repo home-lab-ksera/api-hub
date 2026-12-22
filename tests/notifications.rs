@@ -1,4 +1,4 @@
-use api_hub::testing::assert_golden;
+use api_hub::testing::{BodyBytesExt, assert_golden};
 use api_hub::{
     config::{settings::Settings, state::AppState},
     database,
@@ -18,7 +18,7 @@ async fn isolated_pool() -> (sqlx::PgPool, sqlx::PgPool, String) {
         .await
         .unwrap();
     let schema = format!("notification_test_{unique}");
-    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
         .execute(&admin)
         .await
         .unwrap();
@@ -28,7 +28,9 @@ async fn isolated_pool() -> (sqlx::PgPool, sqlx::PgPool, String) {
         .after_connect(move |connection, _| {
             let path = path.clone();
             Box::pin(async move {
-                sqlx::query(&path).execute(connection).await?;
+                sqlx::query(sqlx::AssertSqlSafe(path.as_str()))
+                    .execute(connection)
+                    .await?;
                 Ok(())
             })
         })
@@ -114,7 +116,7 @@ async fn durable_notifications() {
     assert_eq!(status, "uncertain");
     queue_metrics_track_age_and_last_success(&pool, &state).await;
     pool.close().await;
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
         .execute(&admin)
         .await
         .unwrap();
@@ -221,9 +223,12 @@ async fn integrated_api_delivers_and_drains_with_shared_three_connection_pool() 
     let fixture = tokio::spawn(async move {
         let (mut socket, _) = slack.accept().await.unwrap();
         let request = api_hub::testing::read_request(&mut socket).await.unwrap();
-        assert!(request.uri.ends_with("/chat.postMessage"));
+        assert!(request.uri().ends_with("/chat.postMessage"));
         // 以前の serde_json の出力とバイト単位で同じ。
-        assert_eq!(request.body, br#"{"channel":"C1","text":"fixture"}"#);
+        assert_eq!(
+            request.body_slice(),
+            br#"{"channel":"C1","text":"fixture"}"#
+        );
         received.send(()).unwrap();
         wait.await.unwrap();
         let body = r#"{"ok":true,"ts":"fixture"}"#;
@@ -320,14 +325,14 @@ async fn integrated_api_delivers_and_drains_with_shared_three_connection_pool() 
     );
     fixture.await.unwrap();
     pool.close().await;
-    let states: Vec<String> = sqlx::query_scalar(&format!(
+    let states: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT state FROM {schema}.notifications ORDER BY id"
-    ))
+    )))
     .fetch_all(&admin)
     .await
     .unwrap();
     assert_eq!(states, ["sent", "pending"]);
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
         .execute(&admin)
         .await
         .unwrap();
@@ -371,7 +376,7 @@ async fn migration_cli_does_not_load_http_settings_or_deliver() {
         .unwrap();
     assert_eq!(state, "pending");
     pool.close().await;
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
         .execute(&admin)
         .await
         .unwrap();
@@ -525,7 +530,7 @@ async fn notification_api_matches_golden() {
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
     pool.close().await;
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
         .execute(&admin)
         .await
         .unwrap();
@@ -576,12 +581,12 @@ async fn routed_upstream(
                 let Some(request) = api_hub::testing::read_request(&mut socket).await else {
                     return;
                 };
-                let path = request.uri.split('?').next().unwrap().to_string();
+                let path = request.uri().split('?').next().unwrap().to_string();
                 if path == "/files.completeUploadExternal" {
                     recorded
                         .lock()
                         .unwrap()
-                        .push(String::from_utf8_lossy(&request.body).into_owned());
+                        .push(String::from_utf8_lossy(request.body_slice()).into_owned());
                 }
                 let (status, headers, body) = routes
                     .iter()
@@ -800,7 +805,7 @@ async fn delivery_outcomes_match_golden() {
         }
     }
     pool.close().await;
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
         .execute(&admin)
         .await
         .unwrap();

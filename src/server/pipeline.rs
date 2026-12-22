@@ -287,10 +287,12 @@ pub(super) async fn process_request(
     request: shiguredo_http11::Request,
     app_state: &AppState,
 ) -> shiguredo_http11::Response {
+    use shiguredo_http11::HttpHead;
+
     let mut builder = axum::http::Request::builder()
-        .method(request.method.as_str())
-        .uri(request.uri.as_str());
-    for (name, value) in &request.headers {
+        .method(request.method())
+        .uri(request.uri());
+    for (name, value) in request.headers() {
         builder = builder.header(name.as_str(), value.as_str());
     }
     let (parts, ()) = builder.body(()).unwrap().into_parts();
@@ -300,7 +302,7 @@ pub(super) async fn process_request(
         app_state,
         parts.method.as_str(),
         &parts.headers,
-        &request.body,
+        request.body_bytes().unwrap_or_default(),
         path,
         query,
     )
@@ -310,10 +312,12 @@ pub(super) async fn process_request(
     let mut converted = shiguredo_http11::Response::new(
         response.status_code(),
         reason_phrase(response.status_code()),
-    );
+    )
+    .unwrap();
     for (name, value) in response.headers() {
         if let Ok(value) = value.to_str() {
-            converted.add_header(name.as_str(), value);
+            let name = shiguredo_http11::HeaderName::new(name.as_str()).unwrap();
+            converted.add_header(name, value).unwrap();
         }
     }
     converted.body(response.body().to_vec())

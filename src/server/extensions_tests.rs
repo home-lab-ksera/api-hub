@@ -1,6 +1,6 @@
 use super::process_request;
 use crate::config::{settings::Settings, state::AppState};
-use crate::testing::assert_golden;
+use crate::testing::{BodyBytesExt, assert_golden};
 use shiguredo_http11::{Request, Response};
 use tokio::{
     io::AsyncWriteExt,
@@ -37,7 +37,9 @@ async fn post(state: &AppState, path: &str, body: &str) -> Response {
     timeout(
         Duration::from_secs(5),
         process_request(
-            Request::new("POST", path).body(body.as_bytes().to_vec()),
+            Request::new("POST", path)
+                .unwrap()
+                .body(body.as_bytes().to_vec()),
             state,
         ),
     )
@@ -78,9 +80,9 @@ async fn browser_signing_is_scoped_and_uses_external_host() {
         })
         .to_string();
         let response = post(&state, "/s3/browser_get_object", &body).await;
-        assert_eq!(response.status_code, 200);
+        assert_eq!(response.status_code(), 200);
         assert_eq!(response.get_header("cache-control"), Some("no-store"));
-        let url = url::Url::parse(&string_member(&response.body, "url")).unwrap();
+        let url = url::Url::parse(&string_member(response.body_slice(), "url")).unwrap();
         assert_eq!(url.host_str(), Some("s3.internal.example"));
         assert_eq!(
             url.query_pairs()
@@ -124,7 +126,7 @@ async fn browser_signing_is_scoped_and_uses_external_host() {
         assert_eq!(
             post(&state, "/s3/browser_get_object", &body)
                 .await
-                .status_code,
+                .status_code(),
             400
         );
     }
@@ -136,7 +138,7 @@ async fn browser_signing_is_scoped_and_uses_external_host() {
             r#"{"bucket":"pdfs","key":"hitomi/test.pdf"}"#
         )
         .await
-        .status_code,
+        .status_code(),
         503
     );
     task.await.unwrap();
@@ -154,9 +156,9 @@ async fn list_objects_forwards_opaque_token_to_s3() {
         r#"{"bucket":"pdfs","max_keys":100}"#,
     )
     .await;
-    assert_eq!(first.status_code, 200);
+    assert_eq!(first.status_code(), 200);
     assert_eq!(
-        string_member(&first.body, "next_continuation_token"),
+        string_member(first.body_slice(), "next_continuation_token"),
         "a+/="
     );
     let second = post(
@@ -165,16 +167,16 @@ async fn list_objects_forwards_opaque_token_to_s3() {
         r#"{"bucket":"pdfs","max_keys":100,"continuation_token":"a+/=","start_after":"ignored"}"#,
     )
     .await;
-    assert_eq!(second.status_code, 200);
+    assert_eq!(second.status_code(), 200);
     assert!(
-        std::str::from_utf8(&second.body)
+        std::str::from_utf8(second.body_slice())
             .unwrap()
             .contains("second.pdf")
     );
     let requests = task.await.unwrap();
-    assert!(!requests[0].uri.contains("continuation-token="));
-    assert!(requests[1].uri.contains("continuation-token=a%2B%2F%3D"));
-    assert!(!requests[1].uri.contains("start-after="));
+    assert!(!requests[0].uri().contains("continuation-token="));
+    assert!(requests[1].uri().contains("continuation-token=a%2B%2F%3D"));
+    assert!(!requests[1].uri().contains("start-after="));
 }
 
 #[tokio::test]
@@ -186,12 +188,16 @@ async fn slack_forwards_threads_blocks_and_updates() {
         r#"{"channel":"C1","text":"hello"}"#,
     )
     .await;
-    assert_eq!(plain.status_code, 200);
-    let envelope = nojson::RawJson::parse(std::str::from_utf8(&plain.body).unwrap()).unwrap();
+    assert_eq!(plain.status_code(), 200);
+    let envelope =
+        nojson::RawJson::parse(std::str::from_utf8(plain.body_slice()).unwrap()).unwrap();
     let slack_json = String::try_from(envelope.value()).unwrap();
     assert_eq!(string_member(slack_json.as_bytes(), "ts"), "123.456");
     let body = r#"{"channel":"C1","text":"fallback","thread_ts":"123.456","blocks":[{"type":"section","text":{"type":"mrkdwn","text":"*Done*"}}]}"#;
-    assert_eq!(post(&state, "/slack/message", body).await.status_code, 200);
+    assert_eq!(
+        post(&state, "/slack/message", body).await.status_code(),
+        200
+    );
     assert_eq!(
         post(
             &state,
@@ -199,19 +205,22 @@ async fn slack_forwards_threads_blocks_and_updates() {
             r#"{"channel":"C1","text":"done","ts":"123.456","blocks":[]}"#
         )
         .await
-        .status_code,
+        .status_code(),
         200
     );
     let requests = task.await.unwrap();
-    assert_eq!(requests[1].uri, "/chat.postMessage");
-    assert_eq!(string_member(&requests[1].body, "thread_ts"), "123.456");
+    assert_eq!(requests[1].uri(), "/chat.postMessage");
+    assert_eq!(
+        string_member(requests[1].body_slice(), "thread_ts"),
+        "123.456"
+    );
     assert!(
-        std::str::from_utf8(&requests[1].body)
+        std::str::from_utf8(requests[1].body_slice())
             .unwrap()
             .contains("*Done*")
     );
-    assert_eq!(requests[2].uri, "/chat.update");
-    assert_eq!(string_member(&requests[2].body, "ts"), "123.456");
+    assert_eq!(requests[2].uri(), "/chat.update");
+    assert_eq!(string_member(requests[2].body_slice(), "ts"), "123.456");
     assert_eq!(
         requests[0].get_header("authorization"),
         Some("Bearer test-token")
@@ -233,12 +242,15 @@ async fn copy_encodes_source_and_rejects_embedded_s3_error() {
     .await;
     let body = r#"{"bucket":"dest","key":"copy.txt","source_bucket":"source","source_key":"dir/日本 +%?#.txt","source_version_id":"a+/="}"#;
     let result = post(&state, "/s3/copy_object", body).await;
-    assert_eq!(result.status_code, 200);
-    assert_eq!(string_member(&result.body, "e_tag"), "\"copy\"");
-    assert_eq!(post(&state, "/s3/copy_object", body).await.status_code, 500);
+    assert_eq!(result.status_code(), 200);
+    assert_eq!(string_member(result.body_slice(), "e_tag"), "\"copy\"");
+    assert_eq!(
+        post(&state, "/s3/copy_object", body).await.status_code(),
+        500
+    );
     let requests = task.await.unwrap();
-    assert_eq!(requests[0].method, "PUT");
-    assert_eq!(requests[0].uri, "/dest/copy.txt");
+    assert_eq!(requests[0].method(), "PUT");
+    assert_eq!(requests[0].uri(), "/dest/copy.txt");
     assert_eq!(
         requests[0].get_header("x-amz-copy-source"),
         Some("/source/dir/%E6%97%A5%E6%9C%AC%20%2B%25%3F%23.txt?versionId=a%2B%2F%3D")
@@ -258,31 +270,32 @@ async fn tags_round_trip_and_delete_with_version() {
         (200, "<Tagging><TagSet><Tag><Key>project</Key><Value>A&amp;B</Value></Tag></TagSet></Tagging>"),
         (204, ""),
     ]).await;
-    assert_eq!(post(&state, "/s3/put_object_tagging", r#"{"bucket":"b","key":"k","version_id":"v+1","tags":[{"key":"project","value":"A&B"}]}"#).await.status_code, 200);
+    assert_eq!(post(&state, "/s3/put_object_tagging", r#"{"bucket":"b","key":"k","version_id":"v+1","tags":[{"key":"project","value":"A&B"}]}"#).await.status_code(), 200);
     let body = r#"{"bucket":"b","key":"k","version_id":"v+1"}"#;
     let get = post(&state, "/s3/get_object_tagging", body).await;
-    assert_eq!(get.status_code, 200);
-    assert!(std::str::from_utf8(&get.body).unwrap().contains("A&B"));
+    assert_eq!(get.status_code(), 200);
+    assert!(
+        std::str::from_utf8(get.body_slice())
+            .unwrap()
+            .contains("A&B")
+    );
     assert_eq!(
         post(&state, "/s3/delete_object_tagging", body)
             .await
-            .status_code,
+            .status_code(),
         200
     );
     let requests = task.await.unwrap();
     assert_eq!(
-        requests
-            .iter()
-            .map(|r| r.method.as_str())
-            .collect::<Vec<_>>(),
+        requests.iter().map(|r| r.method()).collect::<Vec<_>>(),
         ["PUT", "GET", "DELETE"]
     );
     for request in &requests {
-        assert!(request.uri.contains("versionId=v%2B1"));
-        assert!(request.uri.contains("tagging"));
+        assert!(request.uri().contains("versionId=v%2B1"));
+        assert!(request.uri().contains("tagging"));
     }
     assert!(
-        std::str::from_utf8(&requests[0].body)
+        std::str::from_utf8(requests[0].body_slice())
             .unwrap()
             .contains("A&amp;B")
     );
@@ -302,11 +315,11 @@ async fn upload_notification_reports_partial_success_and_skips_slack_on_upload_f
         let (state, task) = upstream(replies).await;
         let response = post(&state, "/s3/put_object_and_notify", r#"{"bucket":"b","key":"report.txt","file_data_base64":"aGk=","content_type":"text/plain","channel":"C1","text":"Report","expires_in_secs":900}"#).await;
         let requests = task.await.unwrap();
-        assert_eq!(requests[0].body, b"hi");
+        assert_eq!(requests[0].body_slice(), b"hi");
         if s3_status == 200 {
-            assert_eq!(response.status_code, 200);
-            let json =
-                nojson::RawJson::parse(std::str::from_utf8(&response.body).unwrap()).unwrap();
+            assert_eq!(response.status_code(), 200);
+            let json = nojson::RawJson::parse(std::str::from_utf8(response.body_slice()).unwrap())
+                .unwrap();
             assert!(
                 bool::try_from(
                     json.value()
@@ -328,20 +341,20 @@ async fn upload_notification_reports_partial_success_and_skips_slack_on_upload_f
                 .unwrap(),
                 notified
             );
-            let url = string_member(&response.body, "url");
+            let url = string_member(response.body_slice(), "url");
             assert!(url.contains("X-Amz-Expires=900"));
             assert_eq!(
-                string_member(&requests[1].body, "text"),
+                string_member(requests[1].body_slice(), "text"),
                 format!("Report\n{url}")
             );
             if !notified {
                 assert_eq!(
-                    string_member(&response.body, "notification_error"),
+                    string_member(response.body_slice(), "notification_error"),
                     "channel_not_found"
                 );
             }
         } else {
-            assert_eq!(response.status_code, 500);
+            assert_eq!(response.status_code(), 500);
             assert_eq!(requests.len(), 1);
         }
     }
@@ -382,7 +395,7 @@ async fn invalid_inputs_fail_before_network() {
         ),
     ] {
         assert_eq!(
-            post(&state, path, body).await.status_code,
+            post(&state, path, body).await.status_code(),
             400,
             "{path}: {body}"
         );
@@ -693,7 +706,8 @@ async fn notification_error_strings_match_golden() {
         let (state, task) = upstream(vec![(200, ""), (status, body)]).await;
         let response = post(&state, "/s3/put_object_and_notify", request).await;
         task.await.unwrap();
-        let json = nojson::RawJson::parse(std::str::from_utf8(&response.body).unwrap()).unwrap();
+        let json =
+            nojson::RawJson::parse(std::str::from_utf8(response.body_slice()).unwrap()).unwrap();
         let notified = json
             .value()
             .to_member("notified")
@@ -709,7 +723,7 @@ async fn notification_error_strings_match_golden() {
         writeln!(
             out,
             "{label} ({status} {body}) => {} notified={} notification_error={}",
-            response.status_code,
+            response.status_code(),
             notified.as_raw_str(),
             error.as_raw_str()
         )
@@ -723,7 +737,7 @@ async fn notification_error_strings_match_golden() {
     let response = post(&state, "/s3/put_object_and_notify", request).await;
     task.await.unwrap();
     drop(closing);
-    let json = nojson::RawJson::parse(std::str::from_utf8(&response.body).unwrap()).unwrap();
+    let json = nojson::RawJson::parse(std::str::from_utf8(response.body_slice()).unwrap()).unwrap();
     let error = json
         .value()
         .to_member("notification_error")
@@ -733,7 +747,7 @@ async fn notification_error_strings_match_golden() {
     writeln!(
         out,
         "connection closed => {} notification_error={}",
-        response.status_code,
+        response.status_code(),
         error.as_raw_str().replace(&endpoint, "<slack>")
     )
     .unwrap();
@@ -839,7 +853,9 @@ async fn slack_upload_requests_match_golden() {
             "image/png"
         };
         let request = Request::new("POST", uri)
+            .unwrap()
             .header("Content-Type", content_type)
+            .unwrap()
             .body(body.to_vec());
         let response = timeout(Duration::from_secs(5), process_request(request, &state))
             .await
@@ -848,19 +864,19 @@ async fn slack_upload_requests_match_golden() {
         writeln!(
             out,
             "{label}: {} {}",
-            response.status_code,
-            String::from_utf8_lossy(&response.body)
+            response.status_code(),
+            String::from_utf8_lossy(response.body_slice())
         )
         .unwrap();
         for request in requests {
             writeln!(
                 out,
                 "  {} {} authorization={:?} content-type={:?} body={:?}",
-                request.method,
-                request.uri,
+                request.method(),
+                request.uri(),
                 request.get_header("authorization"),
                 request.get_header("content-type"),
-                String::from_utf8_lossy(&request.body)
+                String::from_utf8_lossy(request.body_slice())
             )
             .unwrap();
         }
@@ -1076,11 +1092,11 @@ async fn s3_success_responses_match_golden() {
         };
         state.settings.slack_api_base_url = slack.clone();
         let response = post(&state, path, body).await;
-        let text = String::from_utf8_lossy(&response.body)
+        let text = String::from_utf8_lossy(response.body_slice())
             .replace(&endpoint, "<s3>")
             .replace(&slack, "<slack>");
         let text = mask_signature(&text);
-        writeln!(out, "{path} {body} => {} {text}", response.status_code).unwrap();
+        writeln!(out, "{path} {body} => {} {text}", response.status_code()).unwrap();
     }
     for path in ["/s3/presigned_get_object", "/s3/presigned_put_object"] {
         let state = AppState {
@@ -1094,8 +1110,8 @@ async fn s3_success_responses_match_golden() {
             r#"{"bucket":"b","key":"a b.pdf","expires_in_secs":60}"#,
         )
         .await;
-        let text = mask_signature(&String::from_utf8_lossy(&response.body));
-        writeln!(out, "{path} => {} {text}", response.status_code).unwrap();
+        let text = mask_signature(&String::from_utf8_lossy(response.body_slice()));
+        writeln!(out, "{path} => {} {text}", response.status_code()).unwrap();
     }
     let mut state = AppState {
         database: None,
@@ -1109,11 +1125,11 @@ async fn s3_success_responses_match_golden() {
         r#"{"bucket":"pdfs","key":"hitomi/a.pdf"}"#,
     )
     .await;
-    let text = mask_signature(&String::from_utf8_lossy(&response.body));
+    let text = mask_signature(&String::from_utf8_lossy(response.body_slice()));
     writeln!(
         out,
         "/s3/browser_get_object => {} cache-control={:?} {text}",
-        response.status_code,
+        response.status_code(),
         response.get_header("cache-control")
     )
     .unwrap();
@@ -1130,9 +1146,9 @@ async fn browser_open_redirects_to_the_signed_url() {
         settings: Settings::for_test("http://s3.test"),
     };
     let uri = "/s3/browser_open?bucket=pdfs&key=hitomi%2Fa.pdf";
-    let response = process_request(Request::new("GET", uri), &state).await;
+    let response = process_request(Request::new("GET", uri).unwrap(), &state).await;
     // 本文は汎用の problem details になるが、handler が付けた Cache-Control は残る。
-    assert_eq!(response.status_code, 503);
+    assert_eq!(response.status_code(), 503);
     assert_eq!(
         response.get_header("content-type"),
         Some("application/problem+json")
@@ -1140,8 +1156,8 @@ async fn browser_open_redirects_to_the_signed_url() {
     assert_eq!(response.get_header("cache-control"), Some("no-store"));
 
     state.settings.s3_browser_endpoint = Some("https://s3.example".into());
-    let response = process_request(Request::new("GET", uri), &state).await;
-    assert_eq!(response.status_code, 307);
+    let response = process_request(Request::new("GET", uri).unwrap(), &state).await;
+    assert_eq!(response.status_code(), 307);
     let location = response.get_header("location").unwrap();
     assert!(
         location
@@ -1151,5 +1167,5 @@ async fn browser_open_redirects_to_the_signed_url() {
     assert!(location.contains("X-Amz-Expires=900"), "{location}");
     assert_eq!(response.get_header("cache-control"), Some("no-store"));
     assert_eq!(response.get_header("referrer-policy"), Some("no-referrer"));
-    assert!(response.body.is_empty());
+    assert!(response.body_slice().is_empty());
 }

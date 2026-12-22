@@ -2,7 +2,7 @@
 //!
 //! ライブラリ内のテストと `tests/` の結合テストの両方から使うため、`cfg(test)` にはしない。
 
-use shiguredo_http11::{DecoderLimits, Request, RequestDecoder};
+use shiguredo_http11::{DecoderLimits, Request, RequestDecoder, Response};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::net::TcpListener;
 
@@ -98,5 +98,22 @@ pub fn assert_golden(name: &str, actual: &str) {
             expected.lines().nth(first).unwrap_or("<end>"),
             actual.lines().nth(first).unwrap_or("<end>"),
         );
+    }
+}
+
+/// テストで、本文の有無を気にせず本文バイト列を取り出す。
+pub trait BodyBytesExt {
+    fn body_slice(&self) -> &[u8];
+}
+
+impl BodyBytesExt for Request {
+    fn body_slice(&self) -> &[u8] {
+        self.body_bytes().unwrap_or_default()
+    }
+}
+
+impl BodyBytesExt for Response {
+    fn body_slice(&self) -> &[u8] {
+        self.body_bytes().unwrap_or_default()
     }
 }
