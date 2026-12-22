@@ -16,6 +16,7 @@ pub(super) enum Endpoint {
     Metrics,
     OpenApi,
     NotificationCreate,
+    NotificationList,
     NotificationGet,
     NotificationRetry,
     SlackMessage,
@@ -126,6 +127,7 @@ pub(super) static ROUTES: &[Route] = {
         get("/metrics", E::Metrics),
         get("/openapi.json", E::OpenApi),
         post("/notifications", E::NotificationCreate),
+        get("/notifications", E::NotificationList).browser(),
         Route::new(
             "GET",
             PathPattern::Param {
@@ -141,7 +143,8 @@ pub(super) static ROUTES: &[Route] = {
                 suffix: "/retry",
             },
             E::NotificationRetry,
-        ),
+        )
+        .browser(),
         post("/slack/message", E::SlackMessage),
         post("/slack/message/update", E::SlackMessageUpdate),
         post("/slack/upload/image", E::SlackUploadImage).body(Body::Raw(LARGE_BODY)),
@@ -231,11 +234,11 @@ pub(super) fn lookup<'a>(method: &str, path: &'a str) -> Lookup<'a> {
     }
 }
 
-/// viewer のオリジンから呼び出してよい経路か。メソッドは問わない。
-pub(super) fn allows_browser(path: &str) -> bool {
+/// viewer のオリジンから呼び出してよいメソッドと経路か。
+pub(super) fn allows_browser(method: &str, path: &str) -> bool {
     ROUTES
         .iter()
-        .any(|route| route.browser && route.path.capture(path).is_some())
+        .any(|route| route.browser && route.method == method && route.path.capture(path).is_some())
 }
 
 #[cfg(test)]

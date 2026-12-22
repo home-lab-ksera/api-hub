@@ -247,6 +247,141 @@ pub async fn handle_get(state: &AppState, id: &str) -> Reply {
     }
 }
 
+/// 一覧で絞り込める状態。
+const STATES: &[&str] = &["pending", "sending", "retry", "sent", "uncertain", "failed"];
+/// 一覧の既定の状態。確認と再試行が要るものだけを返す。
+const DEFAULT_STATES: &str = "failed,uncertain";
+const DEFAULT_LIMIT: i64 = 50;
+const MAX_LIMIT: i64 = 100;
+/// 本文のプレビューの長さ（文字数）。
+const TEXT_PREVIEW_CHARS: i32 = 200;
+
+struct ListQuery {
+    states: Vec<String>,
+    limit: i64,
+    before: Option<i64>,
+}
+
+impl ListQuery {
+    fn parse(query: Option<&str>) -> Result<Self, &'static str> {
+        let fields: BTreeMap<String, String> =
+            url::form_urlencoded::parse(query.unwrap_or("").as_bytes())
+                .into_owned()
+                .collect();
+        let states = match fields.get("state") {
+            Some(value) => {
+                let states: Vec<String> = value
+                    .split(',')
+                    .map(|state| state.trim().to_string())
+                    .collect();
+                if states.is_empty() || states.iter().any(|state| !STATES.contains(&state.as_str()))
+                {
+                    return Err("invalid notification state");
+                }
+                states
+            }
+            None => DEFAULT_STATES.split(',').map(str::to_string).collect(),
+        };
+        let limit = match fields.get("limit") {
+            Some(value) => value
+                .parse::<i64>()
+                .ok()
+                .filter(|limit| (1..=MAX_LIMIT).contains(limit))
+                .ok_or("invalid limit")?,
+            None => DEFAULT_LIMIT,
+        };
+        let before = match fields.get("before") {
+            Some(value) => Some(
+                value
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|before| *before > 0)
+                    .ok_or("invalid before")?,
+            ),
+            None => None,
+        };
+        Ok(Self {
+            states,
+            limit,
+            before,
+        })
+    }
+}
+
+/// failed / uncertain などの通知を新しい順に返す。本文は先頭だけのプレビューで返す。
+pub async fn handle_list(state: &AppState, query: Option<&str>) -> Reply {
+    let Some(pool) = &state.database else {
+        return error(503, "notification database unavailable");
+    };
+    let query = match ListQuery::parse(query) {
+        Ok(query) => query,
+        Err(reason) => return error(400, reason),
+    };
+    let rows = match sqlx::query(
+        r#"SELECT id,producer,event_id,channel,state,attempts,
+            to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
+            to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at,
+            last_error,slack_ts,slack_file_id,
+            left(payload->>'text',$4) AS text_preview
+        FROM notifications
+        WHERE state=ANY($1) AND ($2::bigint IS NULL OR id<$2)
+        ORDER BY id DESC LIMIT $3"#,
+    )
+    .bind(&query.states)
+    .bind(query.before)
+    .bind(query.limit + 1)
+    .bind(TEXT_PREVIEW_CHARS)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => return error(503, "notification database unavailable"),
+    };
+    let has_more = rows.len() as i64 > query.limit;
+    let rows = &rows[..rows.len().min(query.limit as usize)];
+    let next_before = if has_more {
+        rows.last().map(|row| row.get::<i64, _>("id").to_string())
+    } else {
+        None
+    };
+    response(
+        200,
+        nojson::json(|f| {
+            f.object(|f| {
+                f.member(
+                    "items",
+                    nojson::array(|f| {
+                        for row in rows {
+                            f.element(nojson::object(|f| {
+                                f.member("attempts", row.get::<i32, _>("attempts"))?;
+                                f.member("channel", row.get::<String, _>("channel"))?;
+                                f.member("created_at", row.get::<String, _>("created_at"))?;
+                                f.member("event_id", row.get::<String, _>("event_id"))?;
+                                f.member("id", row.get::<i64, _>("id").to_string())?;
+                                f.member("last_error", row.get::<Option<String>, _>("last_error"))?;
+                                f.member("producer", row.get::<String, _>("producer"))?;
+                                f.member(
+                                    "slack_file_id",
+                                    row.get::<Option<String>, _>("slack_file_id"),
+                                )?;
+                                f.member("slack_ts", row.get::<Option<String>, _>("slack_ts"))?;
+                                f.member("state", row.get::<String, _>("state"))?;
+                                f.member(
+                                    "text_preview",
+                                    row.get::<Option<String>, _>("text_preview"),
+                                )?;
+                                f.member("updated_at", row.get::<String, _>("updated_at"))
+                            }))?;
+                        }
+                        Ok(())
+                    }),
+                )?;
+                f.member("next_before", next_before.as_deref())
+            })
+        }),
+    )
+}
+
 /// 外部送信の結果不明は自動再送しない。重複を確認してから明示的に再試行する。
 pub async fn handle_retry(state: &AppState, id: &str) -> Reply {
     let Some(pool) = &state.database else {

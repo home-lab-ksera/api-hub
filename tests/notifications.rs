@@ -457,6 +457,15 @@ async fn notification_api_matches_golden() {
     .unwrap();
     for (method, path) in [
         // 重複した POST でも連番を消費するため、e2 の ID は 5。
+        ("GET", "/notifications"),
+        ("GET", "/notifications?state=failed,uncertain"),
+        ("GET", "/notifications?state=pending&limit=2"),
+        ("GET", "/notifications?before=5&state=failed,uncertain"),
+        ("GET", "/notifications?state=unknown"),
+        ("GET", "/notifications?state="),
+        ("GET", "/notifications?limit=0"),
+        ("GET", "/notifications?limit=101"),
+        ("GET", "/notifications?before=x"),
         ("GET", "/notifications/1"),
         ("GET", "/notifications/5"),
         ("GET", "/notifications/2"),
@@ -482,7 +491,7 @@ async fn notification_api_matches_golden() {
             .unwrap_or_default();
         let body = response.text().await.unwrap();
         // 経過時間は実行ごとに変わる。
-        let body = body
+        let body = normalize_timestamps(&body)
             .lines()
             .map(|line| match line.rsplit_once(' ') {
                 Some((name, _))
@@ -521,6 +530,24 @@ async fn notification_api_matches_golden() {
         .await
         .unwrap();
     assert_golden("notification_api.golden", &out);
+}
+
+/// 一覧の created_at / updated_at は実行ごとに変わるので、期待値では固定の印に置き換える。
+fn normalize_timestamps(body: &str) -> String {
+    let mut out = body.to_string();
+    for key in ["created_at", "updated_at"] {
+        let needle = format!("\"{key}\":\"");
+        let mut from = 0;
+        while let Some(offset) = out[from..].find(&needle) {
+            let value_start = from + offset + needle.len();
+            let Some(value_len) = out[value_start..].find('"') else {
+                break;
+            };
+            out.replace_range(value_start..value_start + value_len, "<ts>");
+            from = value_start + "<ts>".len();
+        }
+    }
+    out
 }
 
 /// 経路ごとの固定応答を返す上流。S3 と Slack の両方を兼ねる。

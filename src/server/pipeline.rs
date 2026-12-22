@@ -1,7 +1,7 @@
 //! HTTP の処理の流れ。要求ごとに1回だけ、検証・呼び出し・後処理・アクセスログを行う。
 
 use super::endpoints::{parse_preview_bucket_and_key, route_request};
-use super::guard::{apply_s3_cors, check_request_source, is_json_request};
+use super::guard::{apply_cors, check_request_source, is_json_request};
 use super::routes::{self, Body, Endpoint, Lookup};
 use crate::config::state::AppState;
 use crate::errors::api_error::{ApiError, problem_details_response, reason_phrase};
@@ -133,7 +133,7 @@ fn finish_response(response: &mut Reply, streamed: bool, context: &RequestContex
     if !streamed {
         apply_problem_details(response);
     }
-    apply_s3_cors(&context.path, context.origin.as_deref(), response);
+    apply_cors(&context.path, context.origin.as_deref(), response);
     append_header(response, "x-request-id", &context.request_id);
 }
 

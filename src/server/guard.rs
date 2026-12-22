@@ -5,18 +5,26 @@ use crate::errors::api_error::ApiError;
 use crate::reply::{Reply, append_header, request_header};
 use axum::http::HeaderMap;
 
-/// ブラウザーから S3 の経路を呼べる画面のオリジン。先頭は Origin のない要求に返す既定値。
-const S3_CORS_ALLOWED_ORIGINS: &[&str] = &["https://dashboard.internal.qroksera.com"];
+/// ブラウザーから API を呼べる画面のオリジン。先頭は Origin のない要求に返す既定値。
+const CORS_ALLOWED_ORIGINS: &[&str] = &["https://dashboard.internal.qroksera.com"];
 
 fn allowed_origin(origin: Option<&str>) -> Option<&'static str> {
     let origin = origin?;
-    S3_CORS_ALLOWED_ORIGINS
+    CORS_ALLOWED_ORIGINS
         .iter()
         .copied()
         .find(|allowed| *allowed == origin)
 }
 
+/// ブラウザーからの読み取りも、許可した画面に限る経路か。
+///
+/// `/notifications` は通知の本文のプレビューや失敗理由を含むため、閲覧できる画面を dashboard に限る。
+fn restricts_browser_origin(path: &str) -> bool {
+    path == "/notifications" || path.starts_with("/notifications/")
+}
+
 /// ブラウザーからの更新操作を、許可した画面が使う経路だけに限定する。
+/// 通知の一覧と再試行は、読み取りも含めて許可した画面からだけ使えるようにする。
 ///
 /// api-hub に利用者認証はないため、tailnet 上の端末が開いた任意の Web ページから
 /// 更新 API を呼べないようにする。ブラウザーは別オリジンへの POST に必ず `Origin` を付ける。
@@ -27,7 +35,8 @@ pub(super) fn check_request_source(
     headers: &HeaderMap,
 ) -> Result<(), ApiError> {
     use axum::http::Method;
-    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+    let is_read = matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
+    if is_read && !restricts_browser_origin(path) {
         return Ok(());
     }
     let origin = request_header(headers, "origin");
@@ -37,7 +46,9 @@ pub(super) fn check_request_source(
     if !from_browser {
         return Ok(());
     }
-    if allowed_origin(origin).is_some() && routes::allows_browser(path) {
+    if allowed_origin(origin).is_some()
+        && (is_read || routes::allows_browser(method.as_str(), path))
+    {
         return Ok(());
     }
     Err(ApiError::Forbidden(
@@ -63,13 +74,14 @@ pub(super) fn is_json_request(
     })
 }
 
-pub(super) fn apply_s3_cors(path: &str, origin: Option<&str>, response: &mut Reply) {
-    if !path.starts_with("/s3/") {
+pub(super) fn apply_cors(path: &str, origin: Option<&str>, response: &mut Reply) {
+    if !path.starts_with("/s3/") && path != "/notifications" && !path.starts_with("/notifications/")
+    {
         return;
     }
     // 許可したオリジンからの要求にはそのオリジンを、それ以外には既定値を返す。
     // 既定値は要求元と一致しないため、ブラウザーは許可しない。
-    let allow = allowed_origin(origin).unwrap_or(S3_CORS_ALLOWED_ORIGINS[0]);
+    let allow = allowed_origin(origin).unwrap_or(CORS_ALLOWED_ORIGINS[0]);
     append_header(response, "Access-Control-Allow-Origin", allow);
     append_header(
         response,
