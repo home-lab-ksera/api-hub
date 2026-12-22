@@ -1353,6 +1353,142 @@
             "$ref": "#/components/responses/ProblemDetails"
           }
         }
+      },
+      "get": {
+        "operationId": "listNotifications",
+        "summary": "List notifications for review and retry",
+        "description": "Newest first. state accepts comma-separated values (default failed,uncertain). before is the id of the last item of the previous page (exclusive). The response includes only a preview of the text, not the full payload or credentials. Restricted to the dashboard origin for browser requests.",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated states. Default failed,uncertain."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Return items with id less than this value."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Notifications matching the filter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "producer": {
+                            "type": "string"
+                          },
+                          "event_id": {
+                            "type": "string"
+                          },
+                          "channel": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "sending",
+                              "retry",
+                              "sent",
+                              "uncertain",
+                              "failed"
+                            ]
+                          },
+                          "attempts": {
+                            "type": "integer"
+                          },
+                          "created_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "updated_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "last_error": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "slack_ts": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "slack_file_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "text_preview": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "First 200 characters of payload text"
+                          }
+                        }
+                      }
+                    },
+                    "next_before": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ProblemDetails"
+          }
+        }
+      },
+      "options": {
+        "operationId": "listNotificationsPreflight",
+        "summary": "CORS preflight for the notification list",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        }
       }
     },
     "/notifications/{id}": {
@@ -1448,6 +1584,15 @@
           },
           "default": {
             "$ref": "#/components/responses/ProblemDetails"
+          }
+        }
+      },
+      "options": {
+        "operationId": "retryNotificationPreflight",
+        "summary": "CORS preflight for manual notification retry",
+        "responses": {
+          "204": {
+            "description": "No Content"
           }
         }
       }

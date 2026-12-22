@@ -30,9 +30,19 @@ HTTP API と 1 本の配送 task が同じプロセスで動き、上限 3 接�
 
 ### uncertain と failed の扱い
 
-1. `GET /notifications/{id}` で状態、識別子、Slack の `ts` や file ID を確認する。
-2. Slack に実際に届いているかを見る。
-3. 届いていなければ `POST /notifications/{id}/retry` で再試行する。
+1. `GET /notifications` で failed / uncertain の一覧を見る（dashboard の「通知」画面も同じ API を使う）。
+2. `GET /notifications/{id}` で状態、識別子、Slack の `ts` や file ID を確認する。
+3. Slack に実際に届いているかを見る。
+4. 届いていなければ `POST /notifications/{id}/retry` で再試行する。
+
+一覧は新しい順で、`state`（カンマ区切り、既定は `failed,uncertain`）、`limit`（1〜100、既定 50）、
+`before`（前のページの最後の ID。その ID より古いものを返す）で絞り込みます。
+返すのは `id`・`producer`・`event_id`・`channel`・`state`・`attempts`・`created_at`・`updated_at`・
+`last_error`・`slack_ts`・`slack_file_id` と、本文（payload の `text`）の先頭 200 文字の `text_preview` です。
+認証情報や payload の全文は返しません。
+
+ブラウザーからは、dashboard のオリジン（`https://dashboard.internal.qroksera.com`）だけが
+`GET /notifications` と `POST /notifications/{id}/retry` を呼べます。ほかのオリジンと `Origin: null` は 403 です。
 
 sending / uncertain を一括で pending に戻したり、全件を再送したりしません。
 

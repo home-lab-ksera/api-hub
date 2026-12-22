@@ -53,6 +53,7 @@ JSON を受け取る `POST` は `Content-Type: application/json` が必須です
 ### 通知（キュー経由）
 
 - `POST /notifications`: 通知を永続化して 202 を返す。配送は非同期
+- `GET /notifications`: 確認・再試行の対象（既定は failed / uncertain）を新しい順に一覧する
 - `GET /notifications/{id}`: 状態を取得
 - `POST /notifications/{id}/retry`: failed / uncertain を手で再試行
 
@@ -160,8 +161,10 @@ api-hub に利用者認証はありません。Web ページからの不正な�
 
 - `Origin` または `Sec-Fetch-Site` が付いた更新リクエスト（ブラウザーからの呼び出し）は、
   許可した画面（`https://dashboard.internal.qroksera.com`）から `/s3/list_objects_v2`・`/s3/browser_get_object`・
-  `/s3/presigned_get_object`・`/s3/put_object_stream` への呼び出しだけを受け付けます（それ以外は 403）。
+  `/s3/presigned_get_object`・`/s3/put_object_stream`・`POST /notifications/{id}/retry` への呼び出しだけを受け付けます（それ以外は 403）。
   クラスタ内のクライアントはこれらのヘッダーを送らないため、影響を受けません。
+- `GET /notifications` は通知の本文のプレビューを含むため、ブラウザーからは許可した画面だけが読めます
+  （ほかの Origin と `Origin: null` は 403）。`POST /notifications`（新規作成）はブラウザーからは使えません。
 - `GET /s3/preview/...` は、PDF・画像（SVG を除く）・動画・音声だけをブラウザー内で表示します。
   それ以外は `Content-Disposition: attachment` と `Content-Security-Policy: sandbox` を付けてダウンロードさせます。
 - 本番の Gateway（`api-hub.internal.qroksera.com`）に通しているのは、viewer が使う読み取りの経路だけです。

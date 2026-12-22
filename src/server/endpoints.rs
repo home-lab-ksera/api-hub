@@ -48,6 +48,7 @@ pub(super) async fn route_request(
         E::Metrics => Ok(crate::queue_metrics::handle(app_state).await),
         E::OpenApi => Ok(openapi_handler::openapi_json()),
         E::NotificationCreate => Ok(crate::notifications::handle_post(app_state, body).await),
+        E::NotificationList => Ok(crate::notifications::handle_list(app_state, query).await),
         E::NotificationGet => Ok(crate::notifications::handle_get(app_state, param).await),
         E::NotificationRetry => Ok(crate::notifications::handle_retry(app_state, param).await),
         E::SlackMessage => slack_handler::post_message(app_state, body).await,

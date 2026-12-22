@@ -484,6 +484,59 @@ async fn raw_in_memory(state: &AppState, request: String) -> String {
     String::from_utf8(response).unwrap()
 }
 
+/// 通知の一覧と再試行は、dashboard のオリジンからのブラウザー要求だけを通す。
+#[tokio::test]
+async fn notification_review_is_limited_to_dashboard_origin() {
+    let (state, _task) = upstream(vec![]).await;
+    let allowed = "https://dashboard.internal.qroksera.com";
+    let request = |method: &str, path: &str, headers: &str| {
+        format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{headers}\r\n")
+    };
+    // クラスタ内のクライアントはどちらのヘッダーも送らない。DB が無いので 503 まで進む。
+    let response = raw_in_memory(&state, request("GET", "/notifications", "")).await;
+    assert!(response.starts_with("HTTP/1.1 503"), "{response}");
+    for (origin, expected) in [
+        (allowed, 503),
+        ("https://attacker.example", 403),
+        ("null", 403),
+    ] {
+        let headers = format!("Origin: {origin}\r\n");
+        let response = raw_in_memory(&state, request("GET", "/notifications", &headers)).await;
+        assert!(
+            response.starts_with(&format!("HTTP/1.1 {expected}")),
+            "GET {origin}: {response}"
+        );
+        assert!(
+            response
+                .to_ascii_lowercase()
+                .contains(&format!("access-control-allow-origin: {allowed}")),
+            "GET {origin}: {response}"
+        );
+        let response =
+            raw_in_memory(&state, request("POST", "/notifications/1/retry", &headers)).await;
+        assert!(
+            response.starts_with(&format!("HTTP/1.1 {expected}")),
+            "POST retry {origin}: {response}"
+        );
+    }
+    // Origin が無くても Sec-Fetch-Site があればブラウザーからの要求として扱う。
+    let response = raw_in_memory(
+        &state,
+        request("GET", "/notifications", "Sec-Fetch-Site: same-origin\r\n"),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+    // 新規作成（POST /notifications）は dashboard のオリジンからも通さない。
+    let response = raw_in_memory(
+        &state,
+        format!(
+            "POST /notifications HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nOrigin: {allowed}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
+        ),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+}
+
 /// HTTP の I/F を固定する。経路・メソッド・ヘッダーの組み合わせごとに、
 /// 状態コード・ヘッダー・本文を期待値ファイルと比べる。上流には接続できない状態で実行する。
 #[tokio::test]
