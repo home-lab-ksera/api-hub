@@ -133,6 +133,7 @@ pub(crate) async fn upload(
 mod tests {
     use super::*;
     use crate::config::settings::Settings;
+    use crate::testing::BodyBytesExt;
     use shiguredo_http11::{Request, Response};
     use tokio::net::TcpStream;
     use tokio::{
@@ -161,13 +162,16 @@ mod tests {
             for (status, body) in replies {
                 let (mut socket, _) = s3.accept().await.unwrap();
                 let request = crate::testing::read_request(&mut socket).await.unwrap();
-                let is_part = request.method == "PUT";
+                let is_part = request.method() == "PUT";
                 requests.push(request);
                 let response = Response::new(status, "Mock")
+                    .unwrap()
                     .header("ETag", "part-tag")
+                    .unwrap()
                     .header("Connection", "close")
+                    .unwrap()
                     .body(body.as_bytes().to_vec());
-                socket.write_all(&response.encode()).await.unwrap();
+                socket.write_all(&response.encode().unwrap()).await.unwrap();
                 if is_part && let Some(tx) = part_tx.take() {
                     let _ = tx.send(());
                 }
@@ -239,13 +243,13 @@ mod tests {
             let requests = s3.await.unwrap();
             assert_eq!(requests[0].get_header("content-type"), Some("video/mp4"));
             assert!(
-                requests[0].uri.starts_with("/b/folder/a%20%2B.mp4?"),
+                requests[0].uri().starts_with("/b/folder/a%20%2B.mp4?"),
                 "{}",
-                requests[0].uri
+                requests[0].uri()
             );
-            assert_eq!(requests[1].body, vec![0xab; PART_SIZE]);
-            assert_eq!(requests[2].body, b"end");
-            assert!(String::from_utf8_lossy(&requests[3].body).contains("part-tag"));
+            assert_eq!(requests[1].body_slice(), vec![0xab; PART_SIZE]);
+            assert_eq!(requests[2].body_slice(), b"end");
+            assert!(String::from_utf8_lossy(requests[3].body_slice()).contains("part-tag"));
         }
     }
 
@@ -282,8 +286,8 @@ mod tests {
                 "{response}"
             );
             let requests = s3.await.unwrap();
-            assert_eq!(requests[2].method, "DELETE");
-            assert!(requests[2].uri.contains("uploadId=upload-1"));
+            assert_eq!(requests[2].method(), "DELETE");
+            assert!(requests[2].uri().contains("uploadId=upload-1"));
         }
     }
 
@@ -299,7 +303,7 @@ mod tests {
                 .unwrap();
             let response = response(&mut client).await;
             assert_eq!(response.matches("HTTP/1.1 200").count(), 2, "{response}");
-            assert_eq!(s3.await.unwrap()[0].body, body);
+            assert_eq!(s3.await.unwrap()[0].body_slice(), body);
         }
     }
 
@@ -334,9 +338,9 @@ mod tests {
                 "{response}"
             );
             let requests = s3.await.unwrap();
-            assert_eq!(requests.iter().filter(|r| r.method == "PUT").count(), 1);
+            assert_eq!(requests.iter().filter(|r| r.method() == "PUT").count(), 1);
             if completion_error {
-                assert_eq!(requests.last().unwrap().method, "DELETE");
+                assert_eq!(requests.last().unwrap().method(), "DELETE");
             }
         }
     }

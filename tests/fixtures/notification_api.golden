@@ -17,14 +17,14 @@ POST /notifications (duplicate key) => 400 application/problem+json {"type":"abo
 POST /notifications (array) => 400 application/problem+json {"type":"about:blank","title":"Bad Request","status":400,"detail":"producer, event_id, channel and text are required"}
 POST /notifications (array form) => 400 application/problem+json {"type":"about:blank","title":"Bad Request","status":400,"detail":"producer, event_id, channel and text are required"}
 POST /notifications (unknown key twice) => 202 application/json {"id":"9","state":"pending"}
-POST /notifications (deep unknown field) => 202 application/json {"id":"10","state":"pending"}
+POST /notifications (deep unknown field) => 400 application/problem+json {"type":"about:blank","title":"Bad Request","status":400,"detail":"producer, event_id, channel and text are required"}
 POST /notifications (lone surrogate) => 400 application/problem+json {"type":"about:blank","title":"Bad Request","status":400,"detail":"producer, event_id, channel and text are required"}
 POST /notifications (bom) => 400 application/problem+json {"type":"about:blank","title":"Bad Request","status":400,"detail":"producer, event_id, channel and text are required"}
 POST /notifications (not json) => 400 application/problem+json {"type":"about:blank","title":"Bad Request","status":400,"detail":"producer, event_id, channel and text are required"}
 POST /notifications (trailing data) => 400 application/problem+json {"type":"about:blank","title":"Bad Request","status":400,"detail":"producer, event_id, channel and text are required"}
 GET /notifications => 200 application/json {"items":[{"attempts":8,"channel":"C1","created_at":"<ts>","event_id":"e2","id":"5","last_error":"x","producer":"p","slack_file_id":null,"slack_ts":null,"state":"failed","text_preview":"改行\n\"quote\" \\ \u0001 😀 </script>","updated_at":"<ts>"}],"next_before":null}
 GET /notifications?state=failed,uncertain => 200 application/json {"items":[{"attempts":8,"channel":"C1","created_at":"<ts>","event_id":"e2","id":"5","last_error":"x","producer":"p","slack_file_id":null,"slack_ts":null,"state":"failed","text_preview":"改行\n\"quote\" \\ \u0001 😀 </script>","updated_at":"<ts>"}],"next_before":null}
-GET /notifications?state=pending&limit=2 => 200 application/json {"items":[{"attempts":0,"channel":"C1","created_at":"<ts>","event_id":"e17","id":"10","last_error":null,"producer":"p","slack_file_id":null,"slack_ts":null,"state":"pending","text_preview":"t","updated_at":"<ts>"},{"attempts":0,"channel":"C1","created_at":"<ts>","event_id":"e16","id":"9","last_error":null,"producer":"p","slack_file_id":null,"slack_ts":null,"state":"pending","text_preview":"t","updated_at":"<ts>"}],"next_before":"9"}
+GET /notifications?state=pending&limit=2 => 200 application/json {"items":[{"attempts":0,"channel":"C1","created_at":"<ts>","event_id":"e16","id":"9","last_error":null,"producer":"p","slack_file_id":null,"slack_ts":null,"state":"pending","text_preview":"t","updated_at":"<ts>"},{"attempts":0,"channel":"C1","created_at":"<ts>","event_id":"e5","id":"8","last_error":null,"producer":"p","slack_file_id":null,"slack_ts":null,"state":"pending","text_preview":"t","updated_at":"<ts>"}],"next_before":"8"}
 GET /notifications?before=5&state=failed,uncertain => 200 application/json {"items":[],"next_before":null}
 GET /notifications?state=unknown => 400 application/problem+json {"type":"about:blank","title":"Bad Request","status":400,"detail":"invalid notification state"}
 GET /notifications?state= => 400 application/problem+json {"type":"about:blank","title":"Bad Request","status":400,"detail":"invalid notification state"}
@@ -43,7 +43,7 @@ POST /notifications/999/retry => 409 application/problem+json {"type":"about:bla
 POST /notifications/abc/retry => 400 application/problem+json {"type":"about:blank","title":"Bad Request","status":400,"detail":"invalid notification id"}
 GET /metrics => 200 text/plain; version=0.0.4; charset=utf-8 # TYPE application_queue_jobs gauge
 application_queue_jobs{queue="notifications",state="failed"} 0
-application_queue_jobs{queue="notifications",state="pending"} 7
+application_queue_jobs{queue="notifications",state="pending"} 6
 application_queue_jobs{queue="notifications",state="retry"} 0
 application_queue_jobs{queue="notifications",state="sending"} 0
 application_queue_jobs{queue="notifications",state="sent"} 0
@@ -58,4 +58,3 @@ row 6 p e3 C1 pending {"text": "t", "channel": "C1"}
 row 7 p e4 C1 pending {"text": "t", "channel": "C1"}
 row 8 p e5 C1 pending {"file": {"key": "hitomi-notifications/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png", "name": "a.png", "bucket": "pdfs", "content_type": "image/png"}, "text": "t", "channel": "C1"}
 row 9 p e16 C1 pending {"text": "t", "channel": "C1"}
-row 10 p e17 C1 pending {"text": "t", "channel": "C1"}
