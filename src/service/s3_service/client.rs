@@ -8,25 +8,19 @@ pub fn decode_base64_payload(payload: &str) -> Result<Vec<u8>, ApiError> {
         .map_err(|_| ApiError::BadRequest("Failed to decode base64 data".to_string()))
 }
 
-pub(super) fn create_s3_client(settings: &Settings) -> Result<S3Client, ApiError> {
-    let credential = if let Some(session_token) = &settings.s3_session_token {
-        Credential::with_session_token(
-            settings.s3_access_key_id.clone(),
-            settings.s3_secret_access_key.clone(),
-            session_token.clone(),
-        )
-    } else {
-        Credential::new(
-            settings.s3_access_key_id.clone(),
-            settings.s3_secret_access_key.clone(),
-        )
-    };
+pub(super) fn create_s3_client(settings: &Settings) -> Result<Client, ApiError> {
+    let credentials = shiguredo_s3::Credentials::new(
+        settings.s3_access_key_id.clone(),
+        settings.s3_secret_access_key.clone(),
+        settings.s3_session_token.clone(),
+        None,
+        "api-hub",
+    );
 
-    let mut config_builder = S3Config::builder()
+    let mut config_builder = shiguredo_s3::Config::builder()
         .region(settings.s3_region.clone())
-        .credential(credential)
-        .use_path_style(settings.s3_use_path_style)
-        .ignore_cert_check(false);
+        .credentials_provider(credentials)
+        .force_path_style(settings.s3_use_path_style);
     if let Some(endpoint) = &settings.s3_endpoint {
         config_builder = config_builder.endpoint(endpoint.clone());
     }
@@ -35,7 +29,18 @@ pub(super) fn create_s3_client(settings: &Settings) -> Result<S3Client, ApiError
         .build()
         .map_err(map_s3_input_error_to_api_error)?;
 
-    Ok(S3Client::new(config))
+    Ok(Client::from_conf(config))
+}
+
+/// shiguredo_s3 の RequestBody を、api-hub の HTTP クライアントに渡すバイト列にする。
+pub(super) fn request_body_bytes(body: RequestBody) -> Result<Vec<u8>, ApiError> {
+    match body {
+        RequestBody::Empty => Ok(Vec::new()),
+        RequestBody::Bytes(bytes) => Ok(bytes),
+        RequestBody::Stream(_) => Err(ApiError::InternalServerError(
+            "S3 streaming request body is not supported".to_string(),
+        )),
+    }
 }
 
 /// 組み立てた要求を送り、SDK の parser で応答を読む。
@@ -54,12 +59,13 @@ pub(super) async fn execute_s3(
     request: S3Request,
 ) -> Result<S3Response, ApiError> {
     let url = build_s3_url(&request)?;
+    let body = request_body_bytes(request.body)?;
     let response = crate::http_client::request(
         http_client,
         request.method,
         url,
         request.headers,
-        request.body,
+        body,
         false,
     )
     .send()
