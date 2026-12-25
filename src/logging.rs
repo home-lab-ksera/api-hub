@@ -1,9 +1,14 @@
+use std::str::FromStr;
 use tracing_subscriber::{
-    EnvFilter,
+    filter::Targets,
     fmt::{self, format::FmtSpan, time::SystemTime},
     layer::SubscriberExt,
     util::SubscriberInitExt,
 };
+
+fn parse_filter(value: &str) -> Targets {
+    Targets::from_str(value).unwrap_or_else(|_| Targets::from_str("info").expect("info is valid"))
+}
 
 /// ログ設定
 #[derive(Debug, Clone)]
@@ -27,8 +32,8 @@ impl Default for LogConfig {
 
 /// トレーシングサブスクライバーの初期化（JSONL形式固定）
 pub fn init_tracing(config: LogConfig) {
-    let env_filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(&config.level));
+    let value = std::env::var("RUST_LOG").unwrap_or_else(|_| config.level.clone());
+    let filter = parse_filter(&value);
 
     let jsonl_layer = fmt::layer()
         .json()
@@ -44,7 +49,29 @@ pub fn init_tracing(config: LogConfig) {
         .flatten_event(true); // Flatten fields for easier parsing
 
     tracing_subscriber::registry()
-        .with(env_filter)
+        .with(filter)
         .with(jsonl_layer)
         .init();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_filter;
+    use tracing_subscriber::{Layer, Registry, filter::LevelFilter};
+
+    #[test]
+    fn filter_parses_levels_and_targets() {
+        let level = |value| {
+            <tracing_subscriber::filter::Targets as Layer<Registry>>::max_level_hint(&parse_filter(
+                value,
+            ))
+        };
+        assert_eq!(level("INFO"), Some(LevelFilter::INFO));
+        assert_eq!(level("info"), Some(LevelFilter::INFO));
+        assert_eq!(
+            level("info,api_hub::service=debug"),
+            Some(LevelFilter::DEBUG)
+        );
+        assert_eq!(level("invalid=level"), Some(LevelFilter::INFO));
+    }
 }

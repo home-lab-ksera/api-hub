@@ -41,6 +41,9 @@ pub async fn connect() -> DbResult<PgPool> {
 }
 
 pub async fn migrate(pool: &PgPool) -> DbResult<()> {
-    sqlx::migrate!("./migrations").run(pool).await?;
+    sqlx::migrate::Migrator::new(std::path::Path::new("./migrations"))
+        .await?
+        .run(pool)
+        .await?;
     Ok(())
 }
