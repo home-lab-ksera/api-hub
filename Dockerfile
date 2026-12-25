@@ -40,6 +40,8 @@ COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certifi
 
 # Copy the binary from the builder stage
 COPY --from=builder /src/target/release/api-hub /api-hub
+# migration は実行時に読む（sqlx の macros feature を使わない）。
+COPY migrations /migrations
 
 # Expose the port your application listens on
 EXPOSE 3000
