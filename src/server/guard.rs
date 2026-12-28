@@ -96,3 +96,18 @@ pub(super) fn apply_cors(path: &str, origin: Option<&str>, response: &mut Reply)
     append_header(response, "Access-Control-Max-Age", "600");
     append_header(response, "Vary", "Origin");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restricts_browser_origin_only_for_notifications() {
+        assert!(restricts_browser_origin("/notifications"));
+        assert!(restricts_browser_origin("/notifications/1"));
+        assert!(restricts_browser_origin("/notifications/1/retry"));
+        assert!(!restricts_browser_origin("/notificationsx"));
+        assert!(!restricts_browser_origin("/s3/preview/b/k"));
+        assert!(!restricts_browser_origin("/"));
+    }
+}

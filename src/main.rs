@@ -99,3 +99,13 @@ fn shutdown_signal() -> impl std::future::Future<Output = ()> + Send + 'static {
         tokio::select! { _=interrupt.recv()=>{},_=terminate.recv()=>{} }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_returns_failure_exit_code() {
+        assert_eq!(failed(()), ExitCode::FAILURE);
+    }
+}

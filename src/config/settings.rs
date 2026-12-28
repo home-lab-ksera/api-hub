@@ -90,3 +90,63 @@ fn parse_bool_env(name: &str, default_value: bool) -> bool {
         Err(_) => default_value,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_bool_env_accepts_true_and_false_spellings() {
+        let previous = env::var("API_HUB_TEST_BOOL").ok();
+        for (value, expected) in [
+            ("1", true),
+            ("true", true),
+            ("TRUE", true),
+            ("yes", true),
+            ("on", true),
+            ("0", false),
+            ("false", false),
+            ("no", false),
+            ("off", false),
+            ("", false),
+            ("other", false),
+        ] {
+            // SAFETY: このテストだけが API_HUB_TEST_BOOL を読み書きする。
+            unsafe {
+                env::set_var("API_HUB_TEST_BOOL", value);
+            }
+            assert_eq!(
+                parse_bool_env("API_HUB_TEST_BOOL", false),
+                expected,
+                "{value}"
+            );
+            assert_eq!(
+                parse_bool_env("API_HUB_TEST_BOOL", true),
+                expected,
+                "{value}"
+            );
+        }
+        unsafe {
+            env::remove_var("API_HUB_TEST_BOOL");
+        }
+        assert!(parse_bool_env("API_HUB_TEST_BOOL", true));
+        assert!(!parse_bool_env("API_HUB_TEST_BOOL", false));
+        match previous {
+            Some(value) => unsafe {
+                env::set_var("API_HUB_TEST_BOOL", value);
+            },
+            None => unsafe {
+                env::remove_var("API_HUB_TEST_BOOL");
+            },
+        }
+    }
+
+    #[test]
+    fn setting_error_names_the_missing_variable() {
+        let error = SettingError::MissingEnvVar("SLACK_BOT_TOKEN".into());
+        assert_eq!(
+            error.to_string(),
+            "Missing environment variable SLACK_BOT_TOKEN"
+        );
+    }
+}

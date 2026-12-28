@@ -396,3 +396,214 @@ pub async fn handle_retry(state: &AppState, id: &str) -> Reply {
         Err(_) => error(503, "notification database unavailable"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn lazy_pool() -> PgPool {
+        sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(Duration::from_millis(50))
+            .connect_lazy("postgres://user@127.0.0.1:1/db")
+            .unwrap()
+    }
+
+    fn valid() -> Notification {
+        Notification {
+            producer: "p".into(),
+            event_id: "e".into(),
+            channel: "c".into(),
+            text: "t".into(),
+            file: None,
+        }
+    }
+
+    #[test]
+    fn parses_notification_json_like_serde() {
+        let body = br#"{"producer":"p","event_id":"e","channel":"c","text":"t","extra":1}"#;
+        let item = Notification::from_json(body).unwrap();
+        assert_eq!(item.producer, "p");
+        assert_eq!(item.event_id, "e");
+        assert_eq!(item.channel, "c");
+        assert_eq!(item.text, "t");
+        assert!(item.file.is_none());
+
+        let body = br#"{"producer":"p","event_id":"e","channel":"c","text":"t","file":null}"#;
+        assert!(Notification::from_json(body).unwrap().file.is_none());
+
+        let body = br#"{"producer":"p","event_id":"e","channel":"c","text":"t","file":{"bucket":"pdfs","key":"hitomi-notifications/x.jpg","name":"a.jpg","content_type":"image/jpeg","extra":true}}"#;
+        let file = Notification::from_json(body).unwrap().file.unwrap();
+        assert_eq!(file.bucket, "pdfs");
+        assert_eq!(file.key, "hitomi-notifications/x.jpg");
+        assert_eq!(file.name, "a.jpg");
+        assert_eq!(file.content_type, "image/jpeg");
+
+        for bad in [
+            b"not json".as_slice(),
+            b"[]",
+            br#"{"producer":1,"event_id":"e","channel":"c","text":"t"}"#,
+            br#"{"producer":null,"event_id":"e","channel":"c","text":"t"}"#,
+            br#"{"producer":"p","event_id":"e","channel":"c"}"#,
+            br#"{"producer":"p","producer":"p","event_id":"e","channel":"c","text":"t"}"#,
+            br#"{"producer":"p","event_id":"e","channel":"c","text":"t","file":1}"#,
+            br#"{"producer":"p","event_id":"e","channel":"c","text":"t","file":{"bucket":"pdfs"}}"#,
+            br#"{"producer":"p","event_id":"e","channel":"c","text":"t","file":{"bucket":"pdfs","bucket":"pdfs","key":"k","name":"n","content_type":"image/jpeg"}}"#,
+            b"\xff\xfe",
+        ] {
+            assert!(
+                Notification::from_json(bad).is_none(),
+                "{}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+    }
+
+    #[test]
+    fn canonical_json_sorts_keys_and_keeps_last_duplicate() {
+        let raw =
+            RawJson::parse(r#"{"b":1,"a":"x","n":null,"arr":[true,{"z":2,"y":3}],"a":"last"}"#)
+                .unwrap();
+        let text = nojson::json(|f| f.value(Canonical(raw.value()))).to_string();
+        assert_eq!(
+            text,
+            r#"{"a":"last","arr":[true,{"y":3,"z":2}],"b":1,"n":null}"#
+        );
+    }
+
+    #[test]
+    fn payload_json_contains_channel_text_and_file() {
+        assert_eq!(payload_json(&valid()), r#"{"channel":"c","text":"t"}"#);
+        let mut item = valid();
+        item.file = Some(NotificationFile {
+            bucket: "pdfs".into(),
+            key: "hitomi-notifications/x.jpg".into(),
+            name: "a.jpg".into(),
+            content_type: "image/jpeg".into(),
+        });
+        assert_eq!(
+            payload_json(&item),
+            r#"{"channel":"c","text":"t","file":{"bucket":"pdfs","key":"hitomi-notifications/x.jpg","name":"a.jpg","content_type":"image/jpeg"}}"#
+        );
+    }
+
+    #[tokio::test]
+    async fn enqueue_validates_inputs_before_the_database() {
+        let pool = lazy_pool();
+        for item in [
+            Notification {
+                producer: " ".into(),
+                ..valid()
+            },
+            Notification {
+                event_id: String::new(),
+                ..valid()
+            },
+            Notification {
+                channel: " ".into(),
+                ..valid()
+            },
+            Notification {
+                producer: "x".repeat(257),
+                ..valid()
+            },
+            Notification {
+                text: " ".into(),
+                ..valid()
+            },
+            Notification {
+                text: "x".repeat(16001),
+                ..valid()
+            },
+            Notification {
+                file: Some(NotificationFile {
+                    bucket: "pdfs".into(),
+                    key: "bad".into(),
+                    name: "a.jpg".into(),
+                    content_type: "image/jpeg".into(),
+                }),
+                ..valid()
+            },
+        ] {
+            match enqueue(&pool, &item).await {
+                Err(EnqueueError::Invalid(_)) => {}
+                other => panic!("expected invalid input, got {:?}", other.map(|_| ())),
+            }
+        }
+        // 境界の値は検証を通り、DB 接続の失敗になる。
+        let mut at_limit = valid();
+        at_limit.producer = "x".repeat(256);
+        at_limit.text = "x".repeat(16000);
+        assert!(matches!(
+            enqueue(&pool, &at_limit).await,
+            Err(EnqueueError::Database(_))
+        ));
+        let mut with_file = valid();
+        with_file.file = Some(NotificationFile {
+            bucket: "pdfs".into(),
+            key: format!("hitomi-notifications/{}.jpg", "a".repeat(64)),
+            name: "a.jpg".into(),
+            content_type: "image/jpeg".into(),
+        });
+        assert!(matches!(
+            enqueue(&pool, &with_file).await,
+            Err(EnqueueError::Database(_))
+        ));
+    }
+
+    #[test]
+    fn enqueue_errors_display_reasons() {
+        assert_eq!(EnqueueError::Invalid("bad").to_string(), "bad");
+        assert_eq!(
+            EnqueueError::Conflict.to_string(),
+            "idempotency key reused with different payload"
+        );
+        let database = EnqueueError::Database(sqlx::Error::Configuration("cfg".into()));
+        assert!(database.to_string().contains("cfg"));
+    }
+
+    #[test]
+    fn accepted_renders_json_response() {
+        let reply = accepted(7, "pending");
+        assert_eq!(reply.status_code(), 202);
+        assert_eq!(reply.header_str("Content-Type"), Some("application/json"));
+        assert_eq!(reply.header_str("Cache-Control"), Some("no-store"));
+        assert_eq!(
+            String::from_utf8(reply.into_body().to_vec()).unwrap(),
+            r#"{"id":"7","state":"pending"}"#
+        );
+    }
+
+    #[test]
+    fn list_query_parses_states_limit_and_before() {
+        let query = ListQuery::parse(None).unwrap();
+        assert_eq!(query.states, vec!["failed", "uncertain"]);
+        assert_eq!(query.limit, 50);
+        assert!(query.before.is_none());
+
+        let query = ListQuery::parse(Some("state=pending,retry&limit=100&before=10")).unwrap();
+        assert_eq!(query.states, vec!["pending", "retry"]);
+        assert_eq!(query.limit, 100);
+        assert_eq!(query.before, Some(10));
+
+        let query = ListQuery::parse(Some("state=sent&limit=1&before=1")).unwrap();
+        assert_eq!(query.states, vec!["sent"]);
+        assert_eq!(query.limit, 1);
+        assert_eq!(query.before, Some(1));
+
+        for bad in [
+            "state=",
+            "state=unknown",
+            "state=pending,unknown",
+            "limit=0",
+            "limit=101",
+            "limit=abc",
+            "before=0",
+            "before=-1",
+            "before=abc",
+        ] {
+            assert!(ListQuery::parse(Some(bad)).is_err(), "{bad}");
+        }
+    }
+}

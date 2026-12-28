@@ -339,3 +339,58 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod payload_tests {
+    use super::{message_payload, validate_file_not_empty};
+
+    #[test]
+    fn message_payload_renders_post_and_update() {
+        let post = message_payload(
+            r#"{"channel":"C1","text":"hello","thread_ts":"1.2"}"#,
+            false,
+        )
+        .unwrap();
+        assert_eq!(post, r#"{"channel":"C1","text":"hello","thread_ts":"1.2"}"#);
+        let update =
+            message_payload(r#"{"channel":"C1","text":"hello","ts":"1.2"}"#, true).unwrap();
+        assert_eq!(update, r#"{"channel":"C1","text":"hello","ts":"1.2"}"#);
+        let plain = message_payload(r#"{"channel":"C1","text":"hello"}"#, false).unwrap();
+        assert_eq!(plain, r#"{"channel":"C1","text":"hello"}"#);
+        let blocks = (0..50)
+            .map(|_| r#"{"type":"section"}"#)
+            .collect::<Vec<_>>()
+            .join(",");
+        let body = format!(r#"{{"channel":"C1","text":"t","blocks":[{blocks}]}}"#);
+        assert!(message_payload(&body, false).is_ok());
+        let blocks = (0..51)
+            .map(|_| r#"{"type":"section"}"#)
+            .collect::<Vec<_>>()
+            .join(",");
+        let body = format!(r#"{{"channel":"C1","text":"t","blocks":[{blocks}]}}"#);
+        assert!(message_payload(&body, false).is_err());
+    }
+
+    #[test]
+    fn message_payload_rejects_invalid_inputs() {
+        for (body, update) in [
+            ("not json", false),
+            (r#"{"channel":"","text":"t"}"#, false),
+            (r#"{"channel":"C1","text":"  "}"#, false),
+            (r#"{"channel":"C1","text":"t","thread_ts":" "}"#, false),
+            (r#"{"channel":"C1","text":"t","blocks":{}}"#, false),
+            (r#"{"channel":"C1","text":"t","blocks":[{}]}"#, false),
+            (r#"{"channel":"C1","text":"t"}"#, true),
+            (r#"{"channel":"C1","text":"t","ts":""}"#, true),
+        ] {
+            assert!(message_payload(body, update).is_err(), "{body} {update}");
+        }
+    }
+
+    #[test]
+    fn validate_file_not_empty_rejects_empty_bodies() {
+        assert!(validate_file_not_empty(b"x").is_ok());
+        let error = validate_file_not_empty(b"").unwrap_err().to_string();
+        assert!(error.contains("must not be empty"), "{error}");
+    }
+}

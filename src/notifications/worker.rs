@@ -465,4 +465,21 @@ mod tests {
             Outcome::with_error(Uncertain, 0, "transport failure; verify Slack before retry")
         );
     }
+
+    #[test]
+    fn state_names_and_retry_limits() {
+        assert_eq!(State::Retry.as_str(), "retry");
+        assert_eq!(State::Sent.as_str(), "sent");
+        assert_eq!(State::Uncertain.as_str(), "uncertain");
+        assert_eq!(State::Failed.as_str(), "failed");
+
+        let retry = || Outcome::with_error(State::Retry, 60, "x");
+        assert_eq!(retry().limit_retries(7).state, State::Retry);
+        assert_eq!(retry().limit_retries(8).state, State::Failed);
+        assert_eq!(retry().limit_retries(9).state, State::Failed);
+        let sent = Outcome::sent(Some("1.2".into()));
+        assert_eq!(sent.limit_retries(100).state, State::Sent);
+        let failed = Outcome::with_error(State::Failed, 0, "x");
+        assert_eq!(failed.limit_retries(100).state, State::Failed);
+    }
 }
