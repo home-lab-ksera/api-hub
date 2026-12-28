@@ -8,6 +8,7 @@ use crate::{
 use nojson::{DisplayJson, JsonFormatter, RawJsonValue};
 use sqlx::PgPool;
 
+#[derive(Debug)]
 pub struct NotificationFile {
     pub bucket: String,
     pub key: String,
@@ -223,4 +224,93 @@ fn complete_body(
     })
     .to_string()
     .into_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nojson::RawJson;
+
+    fn valid_file() -> NotificationFile {
+        NotificationFile {
+            bucket: "pdfs".into(),
+            key: format!("hitomi-notifications/{}.jpg", "a".repeat(64)),
+            name: "a.jpg".into(),
+            content_type: "image/jpeg".into(),
+        }
+    }
+
+    #[test]
+    fn validate_checks_every_part_of_the_reference() {
+        assert!(valid_file().validate().is_ok());
+        let mut png = valid_file();
+        png.key = format!("hitomi-notifications/{}.png", "b".repeat(64));
+        png.content_type = "image/png".into();
+        assert!(png.validate().is_ok());
+
+        for mutate in [
+            (|f: &mut NotificationFile| f.bucket = "other".into()) as fn(&mut NotificationFile),
+            |f| f.key = "x.jpg".into(),
+            |f| f.key = format!("hitomi-notifications/{}.jpg", "a".repeat(63)),
+            |f| f.key = format!("hitomi-notifications/{}z.jpg", "a".repeat(63)),
+            |f| f.key = format!("hitomi-notifications/{}.gif", "a".repeat(64)),
+            |f| f.content_type = "image/png".into(),
+            |f| f.name = String::new(),
+            |f| f.name = "a".repeat(129),
+            |f| f.name = "a\nb".into(),
+            |f| f.name = "a/b".into(),
+            |f| f.name = "a\\b".into(),
+        ] {
+            let mut file = valid_file();
+            mutate(&mut file);
+            assert!(file.validate().is_err(), "{file:?}");
+        }
+        let mut file = valid_file();
+        file.name = "a".repeat(128);
+        assert!(file.validate().is_ok());
+    }
+
+    #[test]
+    fn complete_body_keeps_raw_channel_and_text() {
+        let raw = RawJson::parse(r#"{"channel":"C1","text":"hi\n<&>","other":1}"#).unwrap();
+        let member = |name| raw.value().to_member(name).ok().and_then(|m| m.optional());
+        let body = complete_body("F1", "a.jpg", member("channel"), member("text"));
+        assert_eq!(
+            String::from_utf8(body).unwrap(),
+            r#"{"channel_id":"C1","files":[{"id":"F1","title":"a.jpg"}],"initial_comment":"hi\n<&>"}"#
+        );
+        let body = complete_body("F1", "a.jpg", None, None);
+        assert_eq!(
+            String::from_utf8(body).unwrap(),
+            r#"{"channel_id":null,"files":[{"id":"F1","title":"a.jpg"}],"initial_comment":null}"#
+        );
+        let raw = RawJson::parse(r#"{"channel":{"b":1,"a":2}}"#).unwrap();
+        let channel = raw
+            .value()
+            .to_member("channel")
+            .ok()
+            .and_then(|m| m.optional());
+        let body = complete_body("F1", "a.jpg", channel, None);
+        assert!(
+            String::from_utf8(body)
+                .unwrap()
+                .starts_with(r#"{"channel_id":{"a":2,"b":1},"#)
+        );
+    }
+
+    #[test]
+    fn file_errors_map_to_retry_failed_and_uncertain_outcomes() {
+        assert_eq!(
+            FileError::Retry(60, "retry").into_outcome(),
+            Outcome::with_error(State::Retry, 60, "retry")
+        );
+        assert_eq!(
+            FileError::Failed("failed").into_outcome(),
+            Outcome::with_error(State::Failed, 0, "failed")
+        );
+        assert_eq!(
+            FileError::Uncertain("uncertain").into_outcome(),
+            Outcome::with_error(State::Uncertain, 0, "uncertain")
+        );
+    }
 }

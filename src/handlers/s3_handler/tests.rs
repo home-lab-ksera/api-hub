@@ -88,3 +88,113 @@ fn preview_never_renders_stored_documents_in_the_api_origin() {
     assert_eq!(find_header(&headers, "content-disposition"), None);
     assert_eq!(find_header(&headers, "content-type"), None);
 }
+
+mod presign_tests {
+    use super::super::{browser_presign, is_camera_recording_key};
+    use crate::config::settings::Settings;
+    use crate::config::state::AppState;
+
+    fn state() -> AppState {
+        AppState {
+            settings: Settings::for_test("http://127.0.0.1:1"),
+            client: crate::http_client::new(),
+            database: None,
+        }
+    }
+
+    #[test]
+    fn camera_keys_have_the_expected_shape() {
+        assert!(is_camera_recording_key(
+            "camera/2026/11/24/1795-s-000000001.mp4"
+        ));
+        assert!(is_camera_recording_key("cam-1/2026/11/24/a.mp4"));
+        for bad in [
+            "camera/2026/11/24/x.mp4/",
+            "camera/2026/11/24/.mp4",
+            "camera/2026/11/24/x.mov",
+            "camera/2026/11/24/x.mp4/extra",
+            "camera/2026/1/24/x.mp4",
+            "camera/2026/11/240/x.mp4",
+            "camera/2026/11/2a/x.mp4",
+            "cam/era/2026/11/24/x.mp4",
+            "/2026/11/24/x.mp4",
+            "ca mera/2026/11/24/x.mp4",
+        ] {
+            assert!(!is_camera_recording_key(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn browser_presign_enforces_the_viewer_allowlist() {
+        let state = state();
+        for (bucket, key) in [
+            ("pdfs", "hitomi/2026/11/24/1.pdf"),
+            ("pdfs", "hitomi/2026/11/24/1_prev.jpg"),
+            ("pdfs", "videos/2026/11/24/1.mp4"),
+            ("pdfs", "uploads/1.pdf"),
+            ("pdfs", "uploads/1_prev.jpg"),
+            ("pdfs", "uploads/1.mp4"),
+            ("pdfs-saved", "hitomi/1.pdf"),
+            ("pdfs-saved", "uploads/1.mp4"),
+            ("home-camera-recordings", "camera/2026/11/24/1-s-1.mp4"),
+        ] {
+            let body = nojson::object(|f| {
+                f.member("bucket", bucket)?;
+                f.member("key", key)
+            })
+            .to_string();
+            assert!(
+                browser_presign(&state, body.as_bytes()).unwrap().is_none(),
+                "{bucket} {key}"
+            );
+        }
+        for (bucket, key) in [
+            ("pdfs", "hitomi/1.mp4"),
+            ("pdfs", "hitomi/1.txt"),
+            ("pdfs", "uploads/1.txt"),
+            ("pdfs", "other/1.pdf"),
+            ("pdfs", "hitomi/../1.pdf"),
+            ("pdfs", "hitomi/./1.pdf"),
+            ("pdfs", "hitomi//1.pdf"),
+            ("pdfs", "hitomi/1\r.pdf"),
+            ("pdfs", "hitomi/1\\x.pdf"),
+            ("pdfs-saved", "other/1.pdf"),
+            ("other", "hitomi/1.pdf"),
+            ("home-camera-recordings", "camera/2026/11/24/1-s-1.mov"),
+            ("home-camera-recordings", "cam/era/2026/11/24/1-s-1.mp4"),
+        ] {
+            let body = nojson::object(|f| {
+                f.member("bucket", bucket)?;
+                f.member("key", key)
+            })
+            .to_string();
+            assert!(
+                browser_presign(&state, body.as_bytes()).is_err(),
+                "{bucket} {key}"
+            );
+        }
+        assert!(browser_presign(&state, b"not json").is_err());
+        let body = r#"{"bucket":"pdfs","key":"hitomi/1.pdf"}"#;
+        let mut with_endpoint = state.clone();
+        with_endpoint.settings.s3_browser_endpoint = Some("https://s3.example".into());
+        assert!(
+            browser_presign(&with_endpoint, body.as_bytes())
+                .unwrap()
+                .is_some()
+        );
+        for endpoint in [
+            "http://s3.example",
+            "https://s3.example/path",
+            "https://user@s3.example",
+            "https://s3.example?x=1",
+            "https://s3.example#f",
+        ] {
+            let mut bad = state.clone();
+            bad.settings.s3_browser_endpoint = Some(endpoint.into());
+            assert!(
+                browser_presign(&bad, body.as_bytes()).is_err(),
+                "{endpoint}"
+            );
+        }
+    }
+}

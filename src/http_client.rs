@@ -79,3 +79,68 @@ pub fn find_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'
         .find(|(header, _)| header.eq_ignore_ascii_case(name))
         .map(|(_, value)| value.as_str())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_keeps_signed_url_headers_and_body() {
+        let client = new();
+        let request = request(
+            &client,
+            "POST".into(),
+            "https://example.com/a?x=1".into(),
+            vec![("X-Test".into(), "1".into())],
+            b"body".to_vec(),
+            false,
+        )
+        .build()
+        .unwrap();
+        assert_eq!(request.method(), reqwest::Method::POST);
+        assert_eq!(request.url().as_str(), "https://example.com/a?x=1");
+        assert_eq!(request.headers()["x-test"], "1");
+        assert_eq!(
+            request.body().and_then(|b| b.as_bytes()),
+            Some(b"body".as_slice())
+        );
+    }
+
+    #[test]
+    fn request_rejects_urls_that_normalization_changes() {
+        let client = new();
+        for url in [
+            "https://example.com/a/../b?x=1",
+            "https://example.com/a b?x=1",
+        ] {
+            assert!(
+                request(&client, "GET".into(), url.into(), vec![], vec![], false)
+                    .build()
+                    .is_err(),
+                "{url}"
+            );
+        }
+        assert!(
+            request(
+                &client,
+                "GET".into(),
+                "https://example.com/a".into(),
+                vec![],
+                vec![],
+                false
+            )
+            .build()
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn find_header_is_case_insensitive() {
+        let headers = vec![
+            ("Content-Type".into(), "a".into()),
+            ("content-type".into(), "b".into()),
+        ];
+        assert_eq!(find_header(&headers, "CONTENT-TYPE"), Some("a"));
+        assert_eq!(find_header(&headers, "missing"), None);
+    }
+}

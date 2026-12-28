@@ -107,3 +107,27 @@ async fn browser_open(app_state: &AppState, query: Option<&str>) -> Result<Reply
         .header("Cache-Control", "no-store")
         .header("Referrer-Policy", "no-referrer"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_path_requires_bucket_and_key() {
+        assert_eq!(
+            parse_preview_bucket_and_key("pdfs/hitomi/a%20b.pdf").unwrap(),
+            ("pdfs".into(), "hitomi/a b.pdf".into())
+        );
+        assert_eq!(
+            parse_preview_bucket_and_key("home-camera-recordings/camera/2026/11/24/1-s-1.mp4")
+                .unwrap(),
+            (
+                "home-camera-recordings".into(),
+                "camera/2026/11/24/1-s-1.mp4".into()
+            )
+        );
+        for bad in ["nobucket", "/key", "bucket/", "", "pdfs/%zz"] {
+            assert!(parse_preview_bucket_and_key(bad).is_err(), "{bad}");
+        }
+    }
+}

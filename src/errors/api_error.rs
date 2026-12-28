@@ -108,3 +108,83 @@ pub fn reason_phrase(status_code: u16) -> &'static str {
         _ => "Unknown Error",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reason_phrases_cover_the_supported_statuses() {
+        for (code, phrase) in [
+            (200, "OK"),
+            (202, "Accepted"),
+            (204, "No Content"),
+            (206, "Partial Content"),
+            (304, "Not Modified"),
+            (400, "Bad Request"),
+            (403, "Forbidden"),
+            (404, "Not Found"),
+            (405, "Method Not Allowed"),
+            (408, "Request Timeout"),
+            (409, "Conflict"),
+            (413, "Content Too Large"),
+            (415, "Unsupported Media Type"),
+            (416, "Range Not Satisfiable"),
+            (500, "Internal Server Error"),
+            (502, "Bad Gateway"),
+            (503, "Service Unavailable"),
+            (418, "Unknown Error"),
+        ] {
+            assert_eq!(reason_phrase(code), phrase, "{code}");
+        }
+    }
+
+    #[test]
+    fn api_errors_render_problem_details() {
+        let cases = [
+            (
+                ApiError::BadRequest("bad".into()),
+                400,
+                "bad_request",
+                "bad",
+            ),
+            (ApiError::Forbidden("no".into()), 403, "forbidden", "no"),
+            (
+                ApiError::NotFound("missing".into()),
+                404,
+                "not_found",
+                "missing",
+            ),
+            (
+                ApiError::MethodNotAllowed("method".into()),
+                405,
+                "method_not_allowed",
+                "method",
+            ),
+            (
+                ApiError::InternalServerError("secret".into()),
+                500,
+                "internal_server_error",
+                "Internal Server Error",
+            ),
+        ];
+        for (error, status, error_type, detail) in cases {
+            assert_eq!(error.status_code(), status);
+            assert_eq!(error.error_type(), error_type);
+            let reply = error.into_response();
+            assert_eq!(reply.status_code(), status);
+            assert_eq!(
+                reply.header_str("Content-Type"),
+                Some("application/problem+json")
+            );
+            let body = String::from_utf8(reply.into_body().to_vec()).unwrap();
+            assert!(
+                body.contains(&format!(r#""title":"{}""#, reason_phrase(status))),
+                "{body}"
+            );
+            assert!(body.contains(&format!(r#""detail":"{detail}""#)), "{body}");
+            assert!(body.contains(&format!(r#""status":{status}"#)), "{body}");
+            assert!(body.contains(r#""type":"about:blank""#), "{body}");
+        }
+    }
+}
